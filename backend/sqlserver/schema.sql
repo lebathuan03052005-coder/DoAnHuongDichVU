@@ -248,6 +248,7 @@ CREATE TABLE dbo.staff (
   is_cashier         BIT           NOT NULL CONSTRAINT DF_staff_cashier DEFAULT 0,
   is_logged_in_pos   BIT           NOT NULL CONSTRAINT DF_staff_pos DEFAULT 0,
   last_active_pos_at DATETIME2(0)  NULL,
+  last_active_at     DATETIME2(0)  NULL,
   joined_at          DATETIME2(0)  NULL,
   last_login_at      DATETIME2(0)  NULL,
   lock_reason        NVARCHAR(300) NULL,

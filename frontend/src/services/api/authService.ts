@@ -113,6 +113,13 @@ export const authService = {
     return data;
   },
 
+  async recordActivity(): Promise<void> {
+    if (USE_MOCK) return;
+    await requestJson<{ recorded: boolean }>(SERVICE_URLS.AUTH, '/api/auth/activity', {
+      method: 'POST',
+    });
+  },
+
   async getProfile(): Promise<UserProfile> {
     if (USE_MOCK) {
       const user = mockCurrentUser;

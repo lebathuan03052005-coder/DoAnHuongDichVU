@@ -124,11 +124,10 @@ export const getOverview = async (db, period, branchId, now = new Date()) => {
       `SELECT COUNT(*) AS total
        FROM staff
        WHERE deleted_at IS NULL
-         AND is_cashier = 1
-         AND is_logged_in_pos = 1
-         AND last_active_pos_at >= ?
-         AND last_active_pos_at <= ?${staffBranchFilter}`,
-      new Date(now.getTime() - config.posActiveWindowMs),
+         AND status = N'ACTIVE'
+         AND last_active_at >= ?
+         AND last_active_at <= ?${staffBranchFilter}`,
+      new Date(now.getTime() - config.activeWindowMs),
       now,
       ...(branchId ? [branchId] : [])
     ),

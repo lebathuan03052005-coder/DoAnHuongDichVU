@@ -1,32 +1,53 @@
 import React from "react";
-import { View, Text, StyleSheet } from "react-native";
+import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Colors } from "../../constants/Colors";
 
 interface StaffStatsRowProps {
   total: number;
-  active: number;
   locked: number;
-  onShift: number;
+  activeCount: number;
+  onActivePress?: () => void;
+  activeSelected?: boolean;
 }
 
 const pad = (value: number): string => (value < 10 ? `0${value}` : `${value}`);
 
 export const StaffStatsRow: React.FC<StaffStatsRowProps> = ({
   total,
-  active,
   locked,
-  onShift,
+  activeCount,
+  onActivePress,
+  activeSelected = false,
 }) => {
   const stats = [
-    { key: "total", value: total, label: "Nhân viên" },
-    { key: "onShift", value: onShift, label: "Trong ca" },
-    { key: "locked", value: locked, label: "Đã khoá" },
+    { key: "total", value: total, label: "Nhân viên", onPress: undefined },
+    {
+      key: "active",
+      value: activeCount,
+      label: "Đang hoạt động",
+      onPress: activeCount > 0 ? onActivePress : undefined,
+    },
+    { key: "locked", value: locked, label: "Đã khoá", onPress: undefined },
   ];
 
   return (
     <View style={styles.container}>
-      {stats.map((stat) => (
-        <View key={stat.key} style={styles.box}>
+      {stats.map((stat) => {
+        const Component = stat.onPress ? Pressable : View;
+        const selected = stat.key === "active" && activeSelected;
+        return (
+        <Component
+          key={stat.key}
+          style={[styles.box, selected && styles.boxSelected]}
+          {...(stat.onPress
+            ? {
+                onPress: stat.onPress,
+                accessibilityRole: "button" as const,
+                accessibilityLabel: `${stat.value} nhân viên đang hoạt động. Nhấn để xem danh sách.`,
+                accessibilityState: { selected },
+              }
+            : {})}
+        >
           <Text
             style={styles.value}
             numberOfLines={1}
@@ -43,8 +64,11 @@ export const StaffStatsRow: React.FC<StaffStatsRowProps> = ({
           >
             {stat.label}
           </Text>
-        </View>
-      ))}
+          {stat.onPress && (
+            <Text style={styles.tapHint}>Nhấn để xem</Text>
+          )}
+        </Component>
+      )})}
     </View>
   );
 };
@@ -71,6 +95,10 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  boxSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryLight,
+  },
   value: {
     fontSize: 22,
     fontWeight: "800",
@@ -83,5 +111,11 @@ const styles = StyleSheet.create({
     minHeight: 15,
     color: Colors.textSecondary,
     marginTop: 6,
+  },
+  tapHint: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: Colors.primary,
+    marginTop: 4,
   },
 });

@@ -132,9 +132,8 @@ export interface Staff {
   role: string; // "Quản lý" hoặc "Nhân viên"
   status: StaffStatus;
   isCashier: boolean;
-  isLoggedInPOS: boolean;
-  lastActivePOSAt?: string; // ISO String, tính active trong 30 phút
-  isActiveInShift: boolean; // boolean tính toán: isLoggedInPOS & active < 30m
+  lastActiveAt?: string; // ISO String, app activity within the last 30 minutes
+  isActive: boolean;
   joinedAt?: string; // Ngày vào làm (ISO)
   lastLoginAt?: string; // Lần đăng nhập gần nhất (ISO)
   permissions?: StaffPermissions; // Quyền chi tiết, mặc định theo vai trò

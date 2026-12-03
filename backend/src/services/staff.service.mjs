@@ -139,8 +139,7 @@ export const create = async (db, auth, body) => {
       role,
       status: 'ACTIVE',
       isCashier: !!body.isCashier,
-      isLoggedInPOS: false,
-      lastActivePOSAt: null,
+      lastActiveAt: null,
       joinedAt: new Date(),
       lastLoginAt: null,
       lockReason: null,
@@ -351,8 +350,7 @@ export const lock = async (db, auth, staffId, body) => {
   await updateStaffRow(db, staffId, {
     status: 'LOCKED',
     lockReason: asText(body.lockReason) || null,
-    isLoggedInPOS: false,
-    lastActivePOSAt: null,
+    lastActiveAt: null,
   });
   return { data: await findStaff(db, staffId), message: 'Đã khoá tài khoản nhân viên' };
 };

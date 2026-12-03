@@ -9,6 +9,11 @@ export const registerAuthRoutes = (router) => {
   );
 
   router.get('/api/auth/me', ({ db, auth }) => authService.me(db, auth), { permission: null });
+  router.post(
+    '/api/auth/activity',
+    ({ db, auth }) => authService.recordActivity(db, auth),
+    { permission: null }
+  );
 
   router.get('/api/auth/profile', ({ db, auth }) => authService.profile(db, auth), {
     permission: null,

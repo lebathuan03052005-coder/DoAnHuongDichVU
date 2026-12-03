@@ -60,8 +60,8 @@ export const config = {
     (Number.isFinite(rawTtlHours) && rawTtlHours > 0 ? rawTtlHours : 12) * 60 * 60 * 1000,
   /** Giới hạn body JSON: 1 MB */
   bodyLimitBytes: 1_000_000,
-  /** Nhân viên được coi là "đang trong ca" nếu POS hoạt động trong 30 phút */
-  posActiveWindowMs: 30 * 60 * 1000,
+  /** Tài khoản nhân viên được coi là đang hoạt động nếu dùng app trong 30 phút gần nhất */
+  activeWindowMs: 30 * 60 * 1000,
   expiryAlertDays:
     Number.isInteger(rawExpiryAlertDays) && rawExpiryAlertDays > 0
       ? rawExpiryAlertDays

@@ -44,8 +44,7 @@ export const staffService = {
         permissions: input.permissions,
         status: 'ACTIVE',
         isCashier: input.isCashier,
-        isLoggedInPOS: false,
-        isActiveInShift: false,
+        isActive: false,
         joinedAt: new Date().toISOString(),
       };
       return {

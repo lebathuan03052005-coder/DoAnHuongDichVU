@@ -114,8 +114,8 @@ export const login = async (db, body) => {
     );
   }
   if (staff) {
-    // Đăng nhập app quản lý (không phải POS) → không đụng is_logged_in_pos.
-    await updateStaffRow(db, staff.id, { lastLoginAt: new Date() });
+    const now = new Date();
+    await updateStaffRow(db, staff.id, { lastLoginAt: now, lastActiveAt: now });
   }
 
   const branchIds = staff ? await getStaffBranchIds(db, staff.id) : [];
@@ -139,6 +139,13 @@ export const login = async (db, body) => {
       branches,
     },
   };
+};
+
+export const recordActivity = async (db, auth) => {
+  if (auth.staffId) {
+    await updateStaffRow(db, auth.staffId, { lastActiveAt: new Date() });
+  }
+  return { data: { recorded: !!auth.staffId } };
 };
 
 export const me = async (db, auth) => ({

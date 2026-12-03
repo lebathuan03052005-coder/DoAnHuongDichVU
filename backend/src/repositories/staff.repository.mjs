@@ -106,8 +106,8 @@ export const nextStaffCode = async (db, branchId) => {
 export const insertStaff = async (db, member) => {
   await db.run(
     `INSERT INTO staff (id, branch_id, code, name, phone, citizen_id, email, role, status, is_cashier,
-       is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       is_logged_in_pos, last_active_pos_at, last_active_at, joined_at, last_login_at, lock_reason, deleted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     member.id,
     member.branchId,
     member.code,
@@ -118,8 +118,9 @@ export const insertStaff = async (db, member) => {
     member.role,
     member.status ?? 'ACTIVE',
     member.isCashier ? 1 : 0,
-    member.isLoggedInPOS ? 1 : 0,
-    member.lastActivePOSAt ?? null,
+    0,
+    null,
+    member.lastActiveAt ?? null,
     member.joinedAt ?? null,
     member.lastLoginAt ?? null,
     member.lockReason ?? null,
@@ -139,8 +140,7 @@ const STAFF_COLUMNS = {
   role: 'role',
   status: 'status',
   isCashier: 'is_cashier',
-  isLoggedInPOS: 'is_logged_in_pos',
-  lastActivePOSAt: 'last_active_pos_at',
+  lastActiveAt: 'last_active_at',
   lastLoginAt: 'last_login_at',
   lockReason: 'lock_reason',
 };

@@ -1,12 +1,12 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../../constants/Colors';
 import { useApp } from '../../../context/AppContext';
 import { useToast } from '../../../context/ToastContext';
-import { StaffStatus } from '../../../types';
+import { Staff, StaffStatus } from '../../../types';
 import { ScreenHeader } from '../../../components/common/ScreenHeader';
 import { InlineBranchPicker } from '../../../components/common/InlineBranchPicker';
 import { FilterChips } from '../../../components/common/FilterChips';
@@ -20,11 +20,14 @@ type StaffFilter = 'ALL' | StaffStatus;
 const normalize = (value: string): string => value.replace(/\s+/g, '').toLowerCase();
 
 export default function StaffScreen() {
-  const { currentBranch, currentUser, staff, refreshAll, can } = useApp();
+  const { currentBranch, allBranches, currentUser, staff, refreshAll, can } = useApp();
   const { showError } = useToast();
   const [filter, setFilter] = useState<StaffFilter>('ALL');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [showActiveOnly, setShowActiveOnly] = useState(false);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const staffListOffset = useRef(0);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -34,6 +37,12 @@ export default function StaffScreen() {
       setRefreshing(false);
     }
   }, [refreshAll]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAll();
+    }, [refreshAll])
+  );
 
   const branchStaff = useMemo(
     () =>
@@ -45,7 +54,7 @@ export default function StaffScreen() {
 
   const activeCount = branchStaff.filter((staff) => staff.status === 'ACTIVE').length;
   const lockedCount = branchStaff.filter((staff) => staff.status === 'LOCKED').length;
-  const onShiftCount = branchStaff.filter((member) => member.isCashier && member.isActiveInShift).length;
+  const activeStaffCount = branchStaff.filter((member) => member.isActive).length;
   const currentUserIsStaff = staff.some((member) => member.id === currentUser.id);
   const currentUserRole =
     currentUser.staffRole ??
@@ -69,6 +78,7 @@ export default function StaffScreen() {
     const normalizedKeyword = normalize(query);
 
     return branchStaff
+      .filter((member) => !showActiveOnly || member.isActive)
       .filter((staff) => filter === 'ALL' || staff.status === filter)
       .filter((staff) => {
         if (!keyword) return true;
@@ -79,11 +89,24 @@ export default function StaffScreen() {
           normalize(staff.phone).includes(normalizedKeyword)
         );
       });
-  }, [branchStaff, filter, query]);
+  }, [branchStaff, filter, query, showActiveOnly]);
+
+  const branchNamesFor = (member: Staff) =>
+    (member.branchIds?.length ? member.branchIds : [member.branchId])
+      .map((branchId) => allBranches.find((branch) => branch.id === branchId)?.name)
+      .filter((name): name is string => !!name);
+
+  const toggleActiveStaffList = () => {
+    setShowActiveOnly((current) => !current);
+    requestAnimationFrame(() =>
+      scrollRef.current?.scrollTo({ y: Math.max(staffListOffset.current - 16, 0), animated: true })
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
@@ -137,9 +160,10 @@ export default function StaffScreen() {
 
         <StaffStatsRow
           total={branchStaff.length}
-          active={activeCount}
           locked={lockedCount}
-          onShift={onShiftCount}
+          activeCount={activeStaffCount}
+          onActivePress={toggleActiveStaffList}
+          activeSelected={showActiveOnly}
         />
 
         <View style={styles.searchBox}>
@@ -161,10 +185,22 @@ export default function StaffScreen() {
           variant="solid"
         />
 
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Đội ngũ của bạn</Text>
+        <View
+          style={styles.sectionHeader}
+          onLayout={(event) => {
+            staffListOffset.current = event.nativeEvent.layout.y;
+          }}
+        >
+          <Text style={styles.sectionTitle}>
+            {showActiveOnly ? 'Nhân viên đang hoạt động' : 'Đội ngũ của bạn'}
+          </Text>
           <Text style={styles.sectionCount}>{visibleStaff.length} nhân viên</Text>
         </View>
+        {showActiveOnly && (
+          <Text style={styles.shiftLocationNote}>
+            Chi nhánh hiển thị là nơi nhân viên được phân công.
+          </Text>
+        )}
 
         {visibleStaff.length === 0 ? (
           <EmptyState
@@ -178,6 +214,7 @@ export default function StaffScreen() {
               key={member.id}
               staff={member}
               isCurrentUser={member.id === currentUser.id}
+              branchNames={showActiveOnly ? branchNamesFor(member) : undefined}
               onPress={() => router.push(`/staff-detail?id=${member.id}` as any)}
             />
           ))
@@ -291,6 +328,14 @@ const styles = StyleSheet.create({
   sectionCount: {
     fontSize: 12,
     color: Colors.textSecondary,
+  },
+  shiftLocationNote: {
+    marginHorizontal: 20,
+    marginTop: -4,
+    marginBottom: 12,
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   bottomSpacer: {
     height: 16,

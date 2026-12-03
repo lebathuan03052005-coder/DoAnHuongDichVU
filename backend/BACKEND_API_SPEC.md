@@ -133,17 +133,9 @@ Quy ước chung: Admin bỏ trống để lấy toàn bộ; nhân viên bỏ tr
 
 Endpoint ghi cũng kiểm tra chi nhánh đích có trong danh sách được gán; chi nhánh không được gán → `403 FORBIDDEN`.
 
-### 4.2. Quy tắc tính thu ngân đang trong ca
+### 4.2. Quy tắc tính nhân viên đang hoạt động
 
-Một nhân viên là thu ngân (`isCashier === true`) được tính **đang trong ca (`isActiveInShift === true`)** khi:
-
-```
-isLoggedInPOS === true
-AND lastActivePOSAt != null
-AND (now - lastActivePOSAt) <= 30 phút
-```
-
-`isActiveInShift` do **server tính** và trả về trong mọi response `Staff` (app không tự tính khi có backend). `lastActivePOSAt` cập nhật mỗi lần POS có thao tác của nhân viên đó.
+Mọi tài khoản nhân viên đã đăng nhập ứng dụng đều được tính đang hoạt động, không phụ thuộc chức danh Quản lý/Nhân viên hay cờ thu ngân. Server ghi `lastActiveAt` khi đăng nhập và cập nhật định kỳ khi ứng dụng đang mở. `isActive` là `true` nếu hoạt động gần nhất trong vòng 30 phút; Admin hệ thống không thuộc danh sách nhân viên.
 
 ### 4.3. Đồng bộ giá bán
 
@@ -267,6 +259,10 @@ Với tài khoản nhân viên, `user.branchId` là chi nhánh chính và `user.
 #### `GET /api/auth/me`
 
 **Response `data`:** object `User` như trên (dùng khi cần làm mới thông tin phiên).
+
+#### `POST /api/auth/activity`
+
+Ứng dụng gọi định kỳ khi phiên nhân viên đang mở để ghi nhận `lastActiveAt`. Nhân viên và Quản lý hoạt động trong 30 phút gần nhất được tính là đang hoạt động; tài khoản Admin không được tính vào danh sách nhân viên.
 
 #### `GET /api/branches`
 
@@ -738,9 +734,8 @@ Mọi tài khoản đăng nhập được xem danh sách nhân viên trong các 
     "role": "Quản lý",
     "status": "ACTIVE",
     "isCashier": true,
-    "isLoggedInPOS": true,
-    "lastActivePOSAt": "2026-12-01T08:00:00.000Z",
-    "isActiveInShift": true,
+    "lastActiveAt": "2026-12-01T08:00:00.000Z",
+    "isActive": true,
     "joinedAt": "2026-01-17T02:00:00.000Z",
     "lastLoginAt": "2026-12-01T08:00:00.000Z",
     "lockReason": null,
@@ -758,7 +753,7 @@ Mọi tài khoản đăng nhập được xem danh sách nhân viên trong các 
 ```
 
 * **Không trả `citizenId`** (CCCD) trong bất kỳ response danh sách hay chi tiết nào — chỉ nhận lúc tạo và lưu server-side.
-* `isActiveInShift` server tính theo 4.2; `lastActivePOSAt`, `lastLoginAt`, `joinedAt`, `lockReason` trả `null` khi chưa có.
+* `isActive` server tính theo 4.2; `lastActiveAt`, `lastLoginAt`, `joinedAt`, `lockReason` trả `null` khi chưa có.
 * `permissions` luôn đủ **7 khoá**: `orders`, `products`, `pricing`, `import`, `inventory`, `revenue`, `staff`. Thiếu khoá → app hiểu là `false`.
 * Nhân viên và Quản lý mặc định có quyền nghiệp vụ cửa hàng, nhưng không xem giá bán. Chỉ Admin xem/chỉnh giá; Admin có thể cấp `pricing` cho Quản lý để xem/chỉnh giá bán danh mục dùng chung trên toàn hệ thống. Staff luôn bị chặn quyền giá và quyền xem danh sách nhân viên.
 
@@ -796,7 +791,7 @@ Mọi tài khoản đăng nhập được xem danh sách nhân viên trong các 
 * `role` chỉ nhận `"Quản lý"` hoặc `"Nhân viên"`; các vai trò cũ được chuẩn hoá thành `"Nhân viên"`.
 * Quản lý và Nhân viên có quyền nghiệp vụ cửa hàng theo preset; chỉ Admin được cấp quyền xem/chỉnh giá cho Quản lý.
 
-**Response `data`:** object `Staff` mới tạo, **bắt buộc có** `id`, `code`, `joinedAt`, `status`, `isCashier`, `isLoggedInPOS`, `isActiveInShift`, `permissions` — app dùng ngay để render dòng mới mà không gọi lại danh sách.
+**Response `data`:** object `Staff` mới tạo, **bắt buộc có** `id`, `code`, `joinedAt`, `status`, `isCashier`, `isActive`, `permissions` — app dùng ngay để render dòng mới mà không gọi lại danh sách.
 
 #### `PATCH /api/staff/:id`
 
@@ -818,7 +813,7 @@ Chỉ Admin được thay đổi vai trò hoặc quyền của nhân viên. Qu�
 
 **Request Body:** `{ "lockReason"?: string }`
 
-**Nghiệp vụ:** `status = "LOCKED"`, lưu `lockReason`, thu hồi phiên POS (`isLoggedInPOS = false`, `isActiveInShift = false`). Token đang có của nhân viên đó phải bị từ chối ở request kế tiếp (`401`).
+**Nghiệp vụ:** `status = "LOCKED"`, lưu `lockReason` và đặt `isActive = false`. Token đang có của nhân viên đó phải bị từ chối ở request kế tiếp (`401`).
 
 #### `PATCH /api/staff/:id/unlock`
 
@@ -869,7 +864,7 @@ Không body. **Nghiệp vụ:** gửi email đặt lại mật khẩu. **Respons
 - [ ] Nhận hàng ở chi nhánh chưa có dòng tồn kho → dòng mới được tạo với tồn = số nhận.
 - [ ] Nhập hàng từ NCC → có phiếu `IMPORT`/`RECEIVED` xuất hiện trong `GET /api/stock-transfers`, và tồn kho chỉ cộng **một lần**.
 - [ ] `POST /api/stock-transfers` với `status: "RECEIVED"` vẫn lưu thành `PENDING`.
-- [ ] Mọi response `Staff` có `id`, `code`, `joinedAt`, `permissions`, `status`, `isActiveInShift`; không lộ `citizenId`.
+- [ ] Mọi response `Staff` có `id`, `code`, `joinedAt`, `permissions`, `status`, `isActive`; không lộ `citizenId`.
 - [ ] Response lỗi có `error.message` tiếng Việt, không trả HTML/stack trace.
 - [ ] Mọi endpoint trả dưới 15s.
 

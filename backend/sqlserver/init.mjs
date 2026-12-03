@@ -149,6 +149,13 @@ const ensureStaffBranchAssignments = async () => {
   `);
 };
 
+const ensureStaffAppActivity = async () => {
+  await pool.request().query(`
+    IF COL_LENGTH(N'dbo.staff', N'last_active_at') IS NULL
+      ALTER TABLE dbo.staff ADD last_active_at DATETIME2(0) NULL;
+  `);
+};
+
 /** Bổ sung bảng thông báo cho database đã tạo từ schema cũ, không reset dữ liệu. */
 const ensureNotificationsTable = async () => {
   await pool.request().query(`
@@ -464,6 +471,7 @@ await ensureExpiryDateColumn();
 await ensureCostPriceColumn();
 await ensureCitizenIdColumn();
 await ensureStaffBranchAssignments();
+await ensureStaffAppActivity();
 await ensureNotificationsTable();
 await ensureCleanupRequestsTable();
 await ensurePurchaseDraftsTable();

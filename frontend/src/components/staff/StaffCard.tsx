@@ -8,10 +8,16 @@ import { Staff } from '../../types';
 interface StaffCardProps {
   staff: Staff;
   isCurrentUser?: boolean;
+  branchNames?: string[];
   onPress?: () => void;
 }
 
-export const StaffCard: React.FC<StaffCardProps> = ({ staff, isCurrentUser = false, onPress }) => {
+export const StaffCard: React.FC<StaffCardProps> = ({
+  staff,
+  isCurrentUser = false,
+  branchNames,
+  onPress,
+}) => {
   const isActive = staff.status === 'ACTIVE';
 
   const openContact = async (url: string, errorMessage: string) => {
@@ -56,9 +62,12 @@ export const StaffCard: React.FC<StaffCardProps> = ({ staff, isCurrentUser = fal
             </Text>
           </TouchableOpacity>
         )}
-        {staff.isCashier && (
-          <Text style={[styles.contact, staff.isActiveInShift ? styles.shiftOn : styles.shiftOff]}>
-            {staff.isActiveInShift ? 'Đang trong ca' : 'Ngoài ca'}
+        <Text style={[styles.contact, staff.isActive ? styles.shiftOn : styles.shiftOff]}>
+          {staff.isActive ? 'Đang hoạt động' : 'Không hoạt động'}
+        </Text>
+        {!!branchNames?.length && (
+          <Text style={styles.branchNames} numberOfLines={2}>
+            Chi nhánh được phân công: {branchNames.join(', ')}
           </Text>
         )}
         <TouchableOpacity
@@ -174,6 +183,12 @@ const styles = StyleSheet.create({
   },
   shiftOn: { color: Colors.statusSuccess, fontWeight: '700' },
   shiftOff: { color: Colors.textMuted },
+  branchNames: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
   chevron: {
     marginLeft: 4,
   },

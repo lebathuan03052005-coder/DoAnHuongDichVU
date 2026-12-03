@@ -27,6 +27,7 @@ export const buildRouter = () => {
 export const ENDPOINTS = [
   'POST   /api/auth/login',
   'GET    /api/auth/me',
+  'POST   /api/auth/activity',
   'GET    /api/auth/profile',
   'PATCH  /api/auth/profile',
   'POST   /api/auth/change-password',

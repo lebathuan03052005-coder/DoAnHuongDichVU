@@ -81,25 +81,25 @@ export const isInCurrentYear = (value: string | Date): boolean => {
   return date ? date.getFullYear() === new Date().getFullYear() : false;
 };
 
-/** Thu ngân được tính là đang trong ca khi hoạt động POS trong 30 phút gần nhất */
-export const POS_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
+/** Tài khoản được tính là đang hoạt động khi có hoạt động ứng dụng trong 30 phút gần nhất. */
+export const ACTIVE_WINDOW_MS = 30 * 60 * 1000;
 
-export const lastActiveMs = (lastActivePOSAt?: string): number | null => {
-  if (!lastActivePOSAt) return null;
-  const date = toDate(lastActivePOSAt);
+export const lastActiveMs = (lastActiveAt?: string): number | null => {
+  if (!lastActiveAt) return null;
+  const date = toDate(lastActiveAt);
   if (!date) return null;
   const diff = Date.now() - date.getTime();
   return diff < 0 ? 0 : diff;
 };
 
-export const isActiveInShift = (lastActivePOSAt?: string): boolean => {
-  const diff = lastActiveMs(lastActivePOSAt);
-  return diff !== null && diff <= POS_ACTIVE_WINDOW_MS;
+export const isRecentlyActive = (lastActiveAt?: string): boolean => {
+  const diff = lastActiveMs(lastActiveAt);
+  return diff !== null && diff <= ACTIVE_WINDOW_MS;
 };
 
-export const formatRelativeActivity = (lastActivePOSAt?: string): string => {
-  const diff = lastActiveMs(lastActivePOSAt);
-  if (diff === null) return 'Chưa đăng nhập POS';
+export const formatRelativeActivity = (lastActiveAt?: string): string => {
+  const diff = lastActiveMs(lastActiveAt);
+  if (diff === null) return 'Chưa hoạt động';
 
   const minutes = Math.floor(diff / 60000);
   if (minutes < 1) return 'Vừa hoạt động';
@@ -108,5 +108,5 @@ export const formatRelativeActivity = (lastActivePOSAt?: string): string => {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours} giờ trước`;
 
-  return formatShortDate(lastActivePOSAt as string);
+  return formatShortDate(lastActiveAt as string);
 };

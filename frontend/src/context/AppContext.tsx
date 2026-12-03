@@ -210,6 +210,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
+    if (!isAuthenticated || USE_MOCK || isSystemAdminUser(currentUser)) return;
+
+    const recordActivity = () => {
+      void authService.recordActivity().catch((error) => {
+        showError(error, 'Không thể cập nhật trạng thái hoạt động.');
+      });
+    };
+
+    recordActivity();
+    const intervalId = setInterval(recordActivity, 5 * 60 * 1000);
+    return () => clearInterval(intervalId);
+  }, [currentUser, isAuthenticated, showError]);
+
+  useEffect(() => {
     setUnauthorizedHandler(() => {
       authService.logout();
       setIsAuthenticated(false);
@@ -616,8 +630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             permissions: input.permissions,
             status: 'ACTIVE',
             isCashier: input.isCashier,
-            isLoggedInPOS: false,
-            isActiveInShift: false,
+            isActive: false,
             joinedAt: nowIso(),
           }
         : res.staff;
@@ -699,7 +712,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...member,
                 status: 'ACTIVE',
                 lockReason: undefined,
-                isActiveInShift: member.isCashier,
+                isActive: false,
               }
             : member
         )

@@ -6,7 +6,7 @@ import {
   Staff,
   StockTransferNote,
 } from '../types';
-import { isActiveInShift } from '../utils/format';
+import { isRecentlyActive } from '../utils/format';
 import { roleKeyOf, STAFF_ROLE_PRESETS } from '../constants/staffPermissions';
 
 /* ------------------------------------------------------------------ */
@@ -401,15 +401,14 @@ export const MOCK_STOCK_TRANSFERS: StockTransferNote[] = [
 /* Nhân viên                                                           */
 /* ------------------------------------------------------------------ */
 
-type StaffSeed = Omit<Staff, 'isLoggedInPOS' | 'isActiveInShift'>;
+type StaffSeed = Omit<Staff, 'isActive'>;
 
 const staffMember = (seed: StaffSeed): Staff => ({
   ...seed,
   joinedAt: seed.joinedAt ?? daysAgo(126, 9, 0),
-  lastLoginAt: seed.lastLoginAt ?? seed.lastActivePOSAt,
+  lastLoginAt: seed.lastLoginAt ?? seed.lastActiveAt,
   permissions: seed.permissions ?? STAFF_ROLE_PRESETS[roleKeyOf(seed.role)],
-  isLoggedInPOS: !!seed.lastActivePOSAt,
-  isActiveInShift: seed.isCashier && isActiveInShift(seed.lastActivePOSAt),
+  isActive: isRecentlyActive(seed.lastActiveAt),
 });
 
 export const MOCK_STAFF: Staff[] = [
@@ -423,7 +422,7 @@ export const MOCK_STAFF: Staff[] = [
     role: 'Quản lý',
     status: 'ACTIVE',
     isCashier: true,
-    lastActivePOSAt: minutesAgo(2),
+    lastActiveAt: minutesAgo(2),
     joinedAt: daysAgo(318, 9, 0),
   }),
   staffMember({
@@ -436,7 +435,7 @@ export const MOCK_STAFF: Staff[] = [
     role: 'Nhân viên',
     status: 'ACTIVE',
     isCashier: true,
-    lastActivePOSAt: minutesAgo(10),
+    lastActiveAt: minutesAgo(10),
   }),
   staffMember({
     id: 'st3',
@@ -448,6 +447,7 @@ export const MOCK_STAFF: Staff[] = [
     role: 'Nhân viên',
     status: 'ACTIVE',
     isCashier: false,
+    lastActiveAt: minutesAgo(3),
   }),
   staffMember({
     id: 'st4',
@@ -473,7 +473,7 @@ export const MOCK_STAFF: Staff[] = [
     role: 'Nhân viên',
     status: 'ACTIVE',
     isCashier: true,
-    lastActivePOSAt: minutesAgo(5),
+    lastActiveAt: minutesAgo(5),
   }),
   staffMember({
     id: 'st6',
@@ -485,6 +485,6 @@ export const MOCK_STAFF: Staff[] = [
     role: 'Nhân viên',
     status: 'ACTIVE',
     isCashier: true,
-    lastActivePOSAt: minutesAgo(65),
+    lastActiveAt: minutesAgo(65),
   }),
 ];

@@ -1,6 +1,6 @@
 /**
  * Chuyển dòng SQL (snake_case) thành DTO app đang dùng (camelCase), kèm các
- * trường tính toán: isLowStock, isActiveInShift, permissions.
+ * trường tính toán: isLowStock, isActive, permissions.
  */
 import { config } from '../config.mjs';
 
@@ -179,12 +179,13 @@ export const mapTransfer = (row, items, shortageItems) => ({
   ...(row.shortage_reported_at ? { shortageReportedAt: row.shortage_reported_at } : {}),
 });
 
-/** Đang trong ca = có dùng POS và hoạt động trong 30 phút gần nhất. */
-export const isActiveInShift = (row) => {
-  if (!row.is_cashier || !row.is_logged_in_pos || !row.last_active_pos_at) return false;
-  const lastActive = new Date(row.last_active_pos_at).getTime();
+/** Nhân viên được xem là đang hoạt động nếu dùng ứng dụng trong 30 phút gần nhất. */
+export const isActive = (row) => {
+  if (!row.last_active_at) return false;
+  const lastActive = new Date(row.last_active_at).getTime();
   if (Number.isNaN(lastActive)) return false;
-  return Date.now() - lastActive <= config.posActiveWindowMs;
+  const elapsed = Date.now() - lastActive;
+  return elapsed >= 0 && elapsed <= config.activeWindowMs;
 };
 
 export const mapStaff = (row, permissions, branchIds = [row.branch_id]) => ({
@@ -198,9 +199,8 @@ export const mapStaff = (row, permissions, branchIds = [row.branch_id]) => ({
   role: row.role,
   status: row.status,
   isCashier: !!row.is_cashier,
-  isLoggedInPOS: !!row.is_logged_in_pos,
-  ...(row.last_active_pos_at ? { lastActivePOSAt: row.last_active_pos_at } : {}),
-  isActiveInShift: isActiveInShift(row),
+  ...(row.last_active_at ? { lastActiveAt: row.last_active_at } : {}),
+  isActive: isActive(row),
   ...(row.joined_at ? { joinedAt: row.joined_at } : {}),
   ...(row.last_login_at ? { lastLoginAt: row.last_login_at } : {}),
   ...(row.lock_reason ? { lockReason: row.lock_reason } : {}),
