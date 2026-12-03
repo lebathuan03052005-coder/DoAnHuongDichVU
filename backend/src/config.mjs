@@ -30,6 +30,13 @@ const PORT = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 4000;
 
 const rawTtlHours = Number(env('TOKEN_TTL_HOURS', '12'));
 const rawSqlPort = Number(env('SQL_PORT', '1433'));
+const rawExpiryAlertDays = Number(env('EXPIRY_ALERT_DAYS', '30'));
+const rawCleanupRetentionDays = Number(env('CLEANUP_RETENTION_DAYS', '7'));
+const rawCleanupGraceDays = Number(env('CLEANUP_GRACE_DAYS', '7'));
+const rawCleanupWeeklyDays = Number(env('CLEANUP_WEEKLY_DAYS', '7'));
+
+const positiveDays = (value, fallback) =>
+  Number.isInteger(value) && value > 0 ? value : fallback;
 
 export const config = {
   env: env('NODE_ENV', 'development'),
@@ -55,6 +62,16 @@ export const config = {
   bodyLimitBytes: 1_000_000,
   /** Nhân viên được coi là "đang trong ca" nếu POS hoạt động trong 30 phút */
   posActiveWindowMs: 30 * 60 * 1000,
+  expiryAlertDays:
+    Number.isInteger(rawExpiryAlertDays) && rawExpiryAlertDays > 0
+      ? rawExpiryAlertDays
+      : 30,
+  /** Chỉ dọn dẹp thông báo đã đọc cũ hơn số ngày này */
+  cleanupRetentionDays: positiveDays(rawCleanupRetentionDays, 7),
+  /** Số ngày người dùng còn có thể từ chối dọn dẹp */
+  cleanupGraceDays: positiveDays(rawCleanupGraceDays, 7),
+  /** Mỗi tuần (7 ngày) gửi một phiếu dọn dẹp mới */
+  cleanupWeeklyDays: positiveDays(rawCleanupWeeklyDays, 7),
 };
 
 if (config.env === 'production') {

@@ -6,6 +6,8 @@ import { registerOrderRoutes } from './orders.routes.mjs';
 import { registerStaffRoutes } from './staff.routes.mjs';
 import { registerTransferRoutes } from './transfers.routes.mjs';
 import { registerNotificationRoutes } from './notifications.routes.mjs';
+import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
+import { registerCleanupRoutes } from './cleanup.routes.mjs';
 
 export const buildRouter = () => {
   const router = createRouter();
@@ -16,6 +18,8 @@ export const buildRouter = () => {
   registerTransferRoutes(router);
   registerStaffRoutes(router);
   registerNotificationRoutes(router);
+  registerPurchaseDraftRoutes(router);
+  registerCleanupRoutes(router);
   return router;
 };
 
@@ -34,8 +38,16 @@ export const ENDPOINTS = [
   'GET    /api/orders/:id',
   'PATCH  /api/orders/:id/cancel',
   'GET    /api/inventory',
+  'GET    /api/inventory/expiry-lots',
+  'POST   /api/inventory/expired-disposals',
+  'GET    /api/inventory/expired-disposals',
+  'GET    /api/inventory/expired-disposals/:id/evidence',
   'PATCH  /api/products/:sku/price',
   'POST   /api/purchase-receipts',
+  'PATCH  /api/purchase-receipts/:id',
+  'GET    /api/purchase-drafts',
+  'PUT    /api/purchase-drafts/:id',
+  'DELETE /api/purchase-drafts/:id',
   'GET    /api/stock-transfers',
   'POST   /api/stock-transfers',
   'PATCH  /api/stock-transfers/:id/receive',
@@ -52,4 +64,6 @@ export const ENDPOINTS = [
   'GET    /api/notifications',
   'PATCH  /api/notifications/:id/read',
   'PATCH  /api/notifications/read-all',
+  'GET    /api/cleanup-requests/pending',
+  'PATCH  /api/cleanup-requests/:id/decline',
 ];

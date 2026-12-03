@@ -35,7 +35,7 @@ export const lastImportPrice = (price: number): number =>
   Math.max(1000, Math.round((price * 0.65) / 1000) * 1000);
 
 export const getLastImportPrice = (item: InventoryItem): number | undefined =>
-  item.lastImportPrice ?? (USE_MOCK ? lastImportPrice(item.price) : undefined);
+  item.lastImportPrice ?? (USE_MOCK ? lastImportPrice(item.price ?? 0) : undefined);
 
 export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
   branchId,
@@ -44,7 +44,8 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
   onPick,
   onCreateNew,
 }) => {
-  const { inventory } = useApp();
+  const { inventory, can } = useApp();
+  const canViewPrices = can('pricing');
   const [query, setQuery] = useState('');
 
   const existingKey = existingSkus.join('|');
@@ -84,13 +85,15 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
               <Text style={styles.headerTitle}>Nhập hàng</Text>
               <Text style={styles.headerSubtitle}>Tìm theo tên hoặc quét mã vạch</Text>
             </View>
-            <TouchableOpacity
-              style={styles.addBtn}
-              activeOpacity={0.85}
-              onPress={() => onCreateNew(query.trim())}
-            >
-              <Ionicons name="add" size={22} color="#FFFFFF" />
-            </TouchableOpacity>
+            {canViewPrices && (
+              <TouchableOpacity
+                style={styles.addBtn}
+                activeOpacity={0.85}
+                onPress={() => onCreateNew(query.trim())}
+              >
+                <Ionicons name="add" size={22} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
           </View>
 
           <ScrollView
@@ -127,16 +130,20 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
                 </View>
                 <Text style={styles.emptyTitle}>Chưa có “{query.trim()}” trong kho</Text>
                 <Text style={styles.emptyDesc}>
-                  Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.
+                  {canViewPrices
+                    ? 'Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.'
+                    : 'Bạn có thể nhập các sản phẩm đã có trong danh mục.'}
                 </Text>
-                <TouchableOpacity
-                  style={styles.createBtn}
-                  activeOpacity={0.85}
-                  onPress={() => onCreateNew(query.trim())}
-                >
-                  <Ionicons name="add" size={16} color="#FFFFFF" />
-                  <Text style={styles.createText}>Tạo sản phẩm mới</Text>
-                </TouchableOpacity>
+                {canViewPrices && (
+                  <TouchableOpacity
+                    style={styles.createBtn}
+                    activeOpacity={0.85}
+                    onPress={() => onCreateNew(query.trim())}
+                  >
+                    <Ionicons name="add" size={16} color="#FFFFFF" />
+                    <Text style={styles.createText}>Tạo sản phẩm mới</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -151,7 +158,7 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
 
                 <View style={styles.listCard}>
                   {list.map((item) => {
-                    const importPrice = getLastImportPrice(item);
+                    const importPrice = canViewPrices ? getLastImportPrice(item) : undefined;
                     return (
                       <TouchableOpacity
                         key={item.id}
@@ -167,7 +174,9 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
                           <Text style={styles.rowMeta} numberOfLines={1}>
                             Tồn kho: {item.currentStock} ·{' '}
                             {importPrice === undefined
-                              ? 'Chưa có giá nhập'
+                              ? canViewPrices
+                                ? 'Chưa có giá nhập'
+                                : 'Giá nhập ẩn'
                               : `Giá nhập gần nhất ${formatCurrency(importPrice)}`}
                           </Text>
                         </View>

@@ -1,6 +1,6 @@
 /** Service đơn hàng: lọc/phân trang, xem chi tiết, huỷ đơn (hoàn tồn). */
 import { withTransaction } from '../db/connection.mjs';
-import { effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import { canAccessBranch, effectiveBranchId } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { getOrder, listOrders, markOrderCancelled, restockOrder } from '../repositories/orders.repository.mjs';
 
@@ -61,7 +61,7 @@ export const list = async (db, auth, query) => {
 export const detail = async (db, auth, orderId) => {
   const order = await getOrder(db, orderId);
   if (!order) throw notFound('Không tìm thấy đơn hàng.');
-  if (!isSystemAdmin(auth) && order.branchId !== auth.branchId) {
+  if (!canAccessBranch(auth, order.branchId)) {
     throw forbidden('Bạn không có quyền xem đơn của chi nhánh khác.');
   }
   return { data: order };
@@ -71,7 +71,7 @@ export const cancel = async (db, auth, orderId, body) =>
   withTransaction(async (tx) => {
     const order = await getOrder(tx, orderId);
     if (!order) throw notFound('Không tìm thấy đơn hàng.');
-    if (!isSystemAdmin(auth) && order.branchId !== auth.branchId) {
+    if (!canAccessBranch(auth, order.branchId)) {
       throw forbidden('Bạn không có quyền huỷ đơn của chi nhánh khác.');
     }
     if (order.status === 'CANCELLED') {

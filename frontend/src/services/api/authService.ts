@@ -1,7 +1,6 @@
 import { Branch, User } from '../../types';
-import { Platform } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
 import { MOCK_BRANCHES } from '../mockData';
+import { clearToken, readToken, saveToken } from '../storage';
 import { requestJson, setAuthToken } from './apiClient';
 import { SERVICE_URLS, USE_MOCK } from './config';
 
@@ -71,7 +70,7 @@ export const authService = {
       mockCurrentUser = {
         ...user,
         staffRole:
-          user.role === 'ADMIN' ? null : user.role === 'MANAGER' ? 'Quản lý' : 'Bán hàng',
+          user.role === 'ADMIN' ? null : user.role === 'MANAGER' ? 'Quản lý' : 'Nhân viên',
       };
       const token = `mock-jwt-${user.id}`;
       setAuthToken(token);
@@ -87,13 +86,13 @@ export const authService = {
       body: input,
     });
     setAuthToken(data.accessToken);
-    if (Platform.OS !== 'web') await SecureStore.setItemAsync('storeops.accessToken', data.accessToken);
+    await saveToken(data.accessToken);
     return data;
   },
 
   async restoreSession(): Promise<{ user: User; branches: Branch[] } | null> {
-    if (USE_MOCK || Platform.OS === 'web') return null;
-    const token = await SecureStore.getItemAsync('storeops.accessToken');
+    if (USE_MOCK) return null;
+    const token = await readToken();
     if (!token) return null;
     setAuthToken(token);
     try {
@@ -101,7 +100,7 @@ export const authService = {
       return { user, branches };
     } catch {
       setAuthToken(null);
-      await SecureStore.deleteItemAsync('storeops.accessToken');
+      await clearToken();
       return null;
     }
   },
@@ -170,8 +169,19 @@ export const authService = {
     return data;
   },
 
+  /** Toàn bộ chi nhánh (chỉ tên/địa chỉ) — dùng cho bộ chọn chi nhánh nhận khi chuyển hàng. */
+  async getAllBranches(): Promise<Branch[]> {
+    if (USE_MOCK) {
+      return MOCK_BRANCHES;
+    }
+    const { data } = await requestJson<Branch[]>(SERVICE_URLS.AUTH, '/api/branches', {
+      params: { all: 'true' },
+    });
+    return data;
+  },
+
   logout() {
     setAuthToken(null);
-    if (Platform.OS !== 'web') void SecureStore.deleteItemAsync('storeops.accessToken');
+    void clearToken();
   },
 };

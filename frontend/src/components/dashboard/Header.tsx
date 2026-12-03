@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { InlineBranchPicker } from '../common/InlineBranchPicker';
+import { notificationService } from '../../services/api/notificationService';
 
 interface HeaderProps {
   branchId: string;
@@ -18,6 +19,26 @@ export const Header: React.FC<HeaderProps> = ({
   isAdmin,
   onBranchSelect,
 }) => {
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const refreshUnreadCount = async () => {
+      try {
+        const result = await notificationService.list();
+        if (active) setUnreadCount(result.unreadCount);
+      } catch {
+        // Giữ số đang hiển thị nếu backend tạm thời không truy cập được.
+      }
+    };
+    void refreshUnreadCount();
+    const interval = setInterval(() => void refreshUnreadCount(), 60_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []));
+
   return (
     <View style={styles.container}>
       <View style={styles.leftCol}>
@@ -41,6 +62,11 @@ export const Header: React.FC<HeaderProps> = ({
         accessibilityLabel="Mở thông báo"
       >
         <Ionicons name="notifications-outline" size={22} color={Colors.textPrimary} />
+        {unreadCount > 0 && (
+          <View style={styles.notificationBadge}>
+            <Text style={styles.notificationBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+          </View>
+        )}
       </TouchableOpacity>
     </View>
   );
@@ -85,5 +111,25 @@ const styles = StyleSheet.create({
     elevation: 2,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#DC2626',
+    borderWidth: 1.5,
+    borderColor: Colors.surface,
+  },
+  notificationBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+    lineHeight: 12,
   },
 });

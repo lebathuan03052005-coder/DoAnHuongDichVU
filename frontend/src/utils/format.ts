@@ -76,6 +76,11 @@ export const isInCurrentMonth = (value: string | Date): boolean => {
   return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
 };
 
+export const isInCurrentYear = (value: string | Date): boolean => {
+  const date = toDate(value);
+  return date ? date.getFullYear() === new Date().getFullYear() : false;
+};
+
 /** Thu ngân được tính là đang trong ca khi hoạt động POS trong 30 phút gần nhất */
 export const POS_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
 

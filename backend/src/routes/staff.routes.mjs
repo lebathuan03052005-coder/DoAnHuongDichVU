@@ -4,7 +4,11 @@ import * as staffService from '../services/staff.service.mjs';
 const STAFF = { permission: 'staff' };
 
 export const registerStaffRoutes = (router) => {
-  router.get('/api/staff', ({ db, auth, query }) => staffService.list(db, auth, query), STAFF);
+  router.get(
+    '/api/staff',
+    ({ db, auth, query }) => staffService.list(db, auth, query),
+    STAFF
+  );
 
   router.post(
     '/api/staff',

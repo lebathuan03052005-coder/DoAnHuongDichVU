@@ -40,6 +40,7 @@ const styles = StyleSheet.create({
   },
   leftCol: {
     flex: 1,
+    minWidth: 0,
   },
   eyebrow: {
     fontSize: 11,

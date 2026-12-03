@@ -19,11 +19,11 @@ const TabIcon: React.FC<TabIconProps> = ({ name, focused }) => (
 );
 
 export default function TabLayout() {
-  const { isAuthenticated, can } = useApp();
+  const { isAuthenticated, can, canViewStaff } = useApp();
   const { showError } = useToast();
   const showOrders = can('orders');
   const showInventory = can('inventory');
-  const showStaff = can('staff');
+  const showStaff = canViewStaff;
 
   // Chưa đăng nhập thì không cho vào khu vực quản lý.
   if (!isAuthenticated) {
@@ -104,11 +104,12 @@ export default function TabLayout() {
         }}
       />
 
-      {/* 4. Nhân viên — nhân viên thấy tab nhưng không bấm được */}
+      {/* 4. Nhân viên — chỉ Admin và Quản lý được xem danh sách */}
       <Tabs.Screen
         name="staff/index"
         options={{
           title: 'Nhân viên',
+          href: showStaff ? undefined : null,
           tabBarItemStyle: showStaff ? undefined : styles.tabItemLocked,
           tabBarIcon: ({ focused }) => (
             <TabIcon name={focused ? 'people' : 'people-outline'} focused={focused} />
@@ -118,7 +119,7 @@ export default function TabLayout() {
           tabPress: (event) => {
             if (showStaff) return;
             event.preventDefault();
-            showError(undefined, 'Chỉ Quản lý chi nhánh hoặc Admin được xem Nhân viên.');
+            showError(undefined, 'Không thể xem danh sách nhân viên.');
           },
         }}
       />

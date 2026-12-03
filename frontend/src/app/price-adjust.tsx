@@ -45,7 +45,8 @@ const PAGE_SIZE = 8;
 const categoryOf = (item: InventoryItem): string => item.category || 'Khác';
 
 export default function PriceAdjustScreen() {
-  const { currentBranch, switchBranch, inventory, updateProductPrice, isAdmin } = useApp();
+  const { currentBranch, switchBranch, inventory, updateProductPrice, can } = useApp();
+  const canAdjustPrice = can('pricing');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
   const [page, setPage] = useState(1);
@@ -131,8 +132,7 @@ export default function PriceAdjustScreen() {
     }
   };
 
-  // Chỉ chủ cửa hàng (Admin hệ thống) được điều chỉnh giá bán.
-  if (!isAdmin) {
+  if (!canAdjustPrice) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={styles.header}>
@@ -146,7 +146,7 @@ export default function PriceAdjustScreen() {
         <EmptyState
           icon="lock-closed-outline"
           title="Không có quyền chỉnh giá"
-          description="Chỉ chủ cửa hàng (Admin) được điều chỉnh giá bán sản phẩm."
+          description="Quản lý chỉ được chỉnh giá khi Admin đã cấp quyền. Nhân viên không được xem hoặc chỉnh giá."
         />
       </SafeAreaView>
     );
@@ -257,7 +257,10 @@ export default function PriceAdjustScreen() {
                   {item.sku} · {categoryOf(item)} · Tồn {item.currentStock} {item.unit}
                 </Text>
                 <Text style={styles.itemPrice}>
-                  Giá bán: <Text style={styles.itemPriceValue}>{formatCurrency(item.price)}</Text>
+                  Giá bán:{' '}
+                  <Text style={styles.itemPriceValue}>
+                    {formatCurrency(item.price ?? 0)}
+                  </Text>
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -15,10 +15,11 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
 import { useApp } from '../context/AppContext';
-import { InventoryItem, Staff, StockTransferNote } from '../types';
+import { authService } from '../services/api/authService';
+import { Branch, InventoryItem, Staff, StockTransferNote } from '../types';
 import { formatCompactCurrency } from '../utils/format';
 
-type PickerKind = 'product' | 'branch' | 'handler' | 'receiver';
+type PickerKind = 'product' | 'branch' | 'receiver';
 
 interface TransferLine {
   key: string;
@@ -44,17 +45,48 @@ const nextTransferCode = (notes: StockTransferNote[]): string => {
 };
 
 export default function CreateTransferScreen() {
-  const { currentBranch, allBranches, currentUser, transfers, inventory, staff, addTransfer } =
-    useApp();
+  const {
+    currentBranch,
+    allBranches,
+    currentUser,
+    transfers,
+    inventory,
+    staff,
+    addTransfer,
+    can,
+  } = useApp();
+  const canViewPrices = can('pricing');
+  const canViewStaff = can('staff');
 
+  /** Toàn bộ chi nhánh của hệ thống (không chỉ chi nhánh được phân công) */
+  const [branchOptions, setBranchOptions] = useState<Branch[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    authService
+      .getAllBranches()
+      .then((branches) => {
+        if (!cancelled) setBranchOptions(branches);
+      })
+      .catch(() => {
+        // Không tải được danh mục đầy đủ: tạm dùng chi nhánh đang có trong phiên.
+        if (!cancelled) setBranchOptions(allBranches);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allBranches]);
+
+  const branchPool = branchOptions.length > 0 ? branchOptions : allBranches;
   const otherBranches = useMemo(
-    () => allBranches.filter((branch) => branch.id !== currentBranch.id),
-    [allBranches, currentBranch.id]
+    () => branchPool.filter((branch) => branch.id !== currentBranch.id),
+    [branchPool, currentBranch.id]
   );
 
-  const [toBranchId, setToBranchId] = useState(otherBranches[0]?.id ?? '');
+  // Mặc định chọn chi nhánh đầu tiên khi danh mục chi nhánh vừa tải xong.
+  const [selectedToBranchId, setToBranchId] = useState('');
+  const toBranchId = selectedToBranchId || otherBranches[0]?.id || '';
   const [lines, setLines] = useState<TransferLine[]>([newLine(0)]);
-  const [handlerId, setHandlerId] = useState('');
   const [receiverId, setReceiverId] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -63,16 +95,6 @@ export default function CreateTransferScreen() {
   const sourceItems = useMemo(
     () => inventory.filter((item) => item.branchId === currentBranch.id),
     [inventory, currentBranch.id]
-  );
-
-  const sourceStaff = useMemo(
-    () =>
-      staff.filter(
-        (member) =>
-          (member.branchIds?.length ? member.branchIds : [member.branchId]).includes(currentBranch.id) &&
-          member.status === 'ACTIVE'
-      ),
-    [staff, currentBranch.id]
   );
 
   const destStaff = useMemo(
@@ -85,8 +107,7 @@ export default function CreateTransferScreen() {
     [staff, toBranchId]
   );
 
-  const destBranch = allBranches.find((branch) => branch.id === toBranchId);
-  const handler = staff.find((member) => member.id === handlerId);
+  const destBranch = branchPool.find((branch) => branch.id === toBranchId);
   const receiver = staff.find((member) => member.id === receiverId);
 
   const itemOf = (line: TransferLine): InventoryItem | undefined =>
@@ -100,7 +121,7 @@ export default function CreateTransferScreen() {
   );
 
   const canSubmit =
-    toBranchId !== currentBranch.id && filledLines.length > 0 && !!handlerId && !submitting;
+    toBranchId !== currentBranch.id && filledLines.length > 0 && !submitting;
 
   const updateLine = (key: string, patch: Partial<TransferLine>) => {
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
@@ -142,7 +163,7 @@ export default function CreateTransferScreen() {
         fromBranchId: currentBranch.id,
         toBranchId,
         createdByName: currentUser.name,
-        handlerName: handler?.name,
+        handlerName: currentUser.name,
         receiverName: receiver?.name,
         items: filledLines.map((line) => {
           const item = itemOf(line) as InventoryItem;
@@ -167,7 +188,6 @@ export default function CreateTransferScreen() {
   const pickerTitle: Record<PickerKind, string> = {
     product: 'Chọn sản phẩm',
     branch: 'Chi nhánh nhận hàng',
-    handler: 'Người chuyển hàng',
     receiver: 'Người nhận tại chi nhánh',
   };
 
@@ -323,50 +343,44 @@ export default function CreateTransferScreen() {
 
           <View style={styles.card}>
             <View>
-              <Text style={styles.fieldLabel}>
-                Người chuyển hàng<Text style={styles.required}> *</Text>
-              </Text>
-              <TouchableOpacity
-                style={styles.selectBox}
-                activeOpacity={0.8}
-                onPress={() => setPicker({ kind: 'handler' })}
-              >
+              <Text style={styles.fieldLabel}>Người chuyển hàng</Text>
+              {/* Người chuyển mặc định là tài khoản đang đăng nhập, không cho đổi */}
+              <View style={styles.selectBox}>
                 <View style={styles.flex}>
-                  <Text
-                    style={handler ? styles.productName : styles.selectPlaceholder}
-                    numberOfLines={1}
-                  >
-                    {handler ? handler.name : 'Chọn nhân viên vận chuyển'}
+                  <Text style={styles.productName} numberOfLines={1}>
+                    {currentUser.name}
                   </Text>
                   <Text style={styles.productMeta} numberOfLines={1}>
-                    {handler ? `${handler.code} · ${handler.role}` : currentBranch.name}
+                    {currentBranch.name}
                   </Text>
                 </View>
-                <Ionicons name="chevron-down" size={18} color={Colors.textSecondary} />
-              </TouchableOpacity>
+                <Ionicons name="lock-closed-outline" size={16} color={Colors.textMuted} />
+              </View>
             </View>
 
-            <View>
-              <Text style={styles.fieldLabel}>Người nhận tại chi nhánh</Text>
-              <TouchableOpacity
-                style={styles.selectBox}
-                activeOpacity={0.8}
-                onPress={() => setPicker({ kind: 'receiver' })}
-              >
-                <View style={styles.flex}>
-                  <Text
-                    style={receiver ? styles.productName : styles.selectPlaceholder}
-                    numberOfLines={1}
-                  >
-                    {receiver ? receiver.name : 'Không bắt buộc'}
-                  </Text>
-                  <Text style={styles.productMeta} numberOfLines={1}>
-                    {receiver ? `${receiver.code} · ${receiver.role}` : destBranch?.name ?? '--'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-down" size={18} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
+            {canViewStaff && (
+              <View>
+                <Text style={styles.fieldLabel}>Người nhận tại chi nhánh</Text>
+                <TouchableOpacity
+                  style={styles.selectBox}
+                  activeOpacity={0.8}
+                  onPress={() => setPicker({ kind: 'receiver' })}
+                >
+                  <View style={styles.flex}>
+                    <Text
+                      style={receiver ? styles.productName : styles.selectPlaceholder}
+                      numberOfLines={1}
+                    >
+                      {receiver ? receiver.name : 'Không bắt buộc'}
+                    </Text>
+                    <Text style={styles.productMeta} numberOfLines={1}>
+                      {receiver ? `${receiver.code} · ${receiver.role}` : destBranch?.name ?? '--'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-down" size={18} color={Colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            )}
 
             <View>
               <Text style={styles.fieldLabel}>Ghi chú</Text>
@@ -406,9 +420,9 @@ export default function CreateTransferScreen() {
           </TouchableOpacity>
           <Text style={styles.footerNote} numberOfLines={1}>
             {filledLines.length > 0
-              ? `${filledLines.length} sản phẩm · ${totalQuantity} đơn vị · ${formatCompactCurrency(
-                  totalValue
-                )}`
+              ? `${filledLines.length} sản phẩm · ${totalQuantity} đơn vị${
+                  canViewPrices ? ` · ${formatCompactCurrency(totalValue)}` : ''
+                }`
               : 'Chọn ít nhất một sản phẩm để chuyển'}
           </Text>
         </View>
@@ -498,17 +512,15 @@ export default function CreateTransferScreen() {
                   );
                 })}
 
-              {(picker?.kind === 'handler' || picker?.kind === 'receiver') &&
-                (picker.kind === 'handler' ? sourceStaff : destStaff).map((staff: Staff) => {
-                  const selectedId = picker.kind === 'handler' ? handlerId : receiverId;
-                  const isSelected = staff.id === selectedId;
+              {picker?.kind === 'receiver' &&
+                destStaff.map((staff: Staff) => {
+                  const isSelected = staff.id === receiverId;
                   return (
                     <TouchableOpacity
                       key={staff.id}
                       style={[styles.option, isSelected && styles.optionActive]}
                       onPress={() => {
-                        if (picker.kind === 'handler') setHandlerId(staff.id);
-                        else setReceiverId(staff.id);
+                        setReceiverId(staff.id);
                         setPicker(null);
                       }}
                     >
@@ -765,9 +777,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.textSecondary,
     marginBottom: 6,
-  },
-  required: {
-    color: '#DC2626',
   },
   noteInput: {
     minHeight: 84,

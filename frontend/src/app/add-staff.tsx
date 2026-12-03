@@ -38,8 +38,8 @@ export default function AddStaffScreen() {
   const [branchId, setBranchId] = useState(currentBranch.id);
   const [branchIds, setBranchIds] = useState<string[]>([currentBranch.id]);
   const [branchPickerVisible, setBranchPickerVisible] = useState(false);
-  const [role, setRole] = useState<StaffRoleKey>('SALES');
-  const [permissions, setPermissions] = useState<StaffPermissions>(STAFF_ROLE_PRESETS.SALES);
+  const [role, setRole] = useState<StaffRoleKey>('STAFF');
+  const [permissions, setPermissions] = useState<StaffPermissions>(STAFF_ROLE_PRESETS.STAFF);
   const [submitting, setSubmitting] = useState(false);
 
   const selectedBranch = useMemo(
@@ -80,8 +80,7 @@ export default function AddStaffScreen() {
         password,
         role: STAFF_ROLE_LABEL[role],
         permissions,
-        // Nhân viên kho không mở quầy thu ngân
-        isCashier: role !== 'WAREHOUSE',
+        isCashier: true,
       });
       // Mở trực tiếp bằng link thì không có màn trước — quay về danh sách
       if (router.canGoBack()) {
@@ -230,14 +229,18 @@ export default function AddStaffScreen() {
                   value={permissions[permission.key]}
                   disabled={
                     permission.locked ||
-                    ((permission.key === 'pricing' || permission.key === 'staff') && !isAdmin)
+                    !isAdmin ||
+                    ((permission.key === 'pricing' || permission.key === 'staff') &&
+                      role !== 'MANAGER')
                   }
                   onDisabledPress={() =>
                     showError(
                       undefined,
                       permission.locked
                         ? `“${permission.title}” luôn bật cho mọi tài khoản.`
-                        : 'Chỉ Admin được cấp quyền “Xem giá bán” và “Quản lý nhân viên”.'
+                        : permission.key === 'pricing' && role !== 'MANAGER'
+                          ? 'Chỉ Quản lý mới có thể được Admin cấp quyền chỉnh giá.'
+                          : 'Chỉ Admin được thay đổi phân quyền nhân viên.'
                     )
                   }
                   onValueChange={() => togglePermission(permission.key)}

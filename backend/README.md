@@ -70,17 +70,38 @@ sau khi cập nhật backend để áp dụng các migration không phá huỷ d
 
 Bảng: `branches`, `products`, `inventory`, `orders`, `order_items`,
 `stock_transfers`, `stock_transfer_items`, `stock_transfer_shortage_lines`,
-`staff`, `staff_permissions`, `accounts`, `dashboard_overviews`, `revenue_points`.
+`staff`, `staff_branch_assignments` (chi nhánh chính và các chi nhánh được phân công),
+`staff_permissions`, `accounts`, `dashboard_overviews`, `revenue_points`.
 `notifications` lưu thông báo theo tài khoản nhận; `recipient_user_id` liên kết
 `accounts.user_id`, trạng thái đọc dùng `is_read`/`read_at`, còn `target_path` và
-`entity_type`/`entity_id` dành cho điều hướng tới nghiệp vụ liên quan. Chỉ mục
+`entity_type`/`entity_id` dành cho điều hướng tới nghiệp vụ liên quan.
+`cleanup_requests` + `cleanup_request_items` giữ phiếu dọn dẹp thông báo cũ:
+mỗi tuần một phiếu chờ người dùng từ chối trong 7 ngày, không từ chối thì tự
+xoá các thông báo **đã đọc** đã chụp trong phiếu (thông báo chưa đọc không bị
+xoá); dòng của phiếu bị từ chối ở lại làm danh sách miễn dọn dẹp. Chỉ mục
 phục vụ truy vấn thông báo mới nhất/chưa đọc; `idempotency_key` có thể dùng để
 chặn tạo trùng cho cùng một tài khoản. Chạy `npm run db:init` để tạo bảng này
 trên database đang dùng mà không reset dữ liệu.
 View `inventory_detail` gộp tồn kho + sản phẩm + cờ `is_low_stock`.
 
-Hiện tại mới có cấu trúc lưu trữ; backend chưa có API đọc/đánh dấu đã đọc và
-chưa phát sinh thông báo tự động từ các nghiệp vụ.
+Admin có thể gán một nhân viên vào nhiều chi nhánh; chi nhánh chính vẫn được lưu
+ở `staff.branch_id`, còn danh sách chi nhánh được phép làm việc lưu trong
+`staff_branch_assignments`. Mọi nhân viên được xem và thao tác nghiệp vụ bán hàng,
+giá sản phẩm, nhập kho, tồn kho và doanh thu trong các chi nhánh được gán; chỉ Admin
+được chỉnh giá bán hoặc thay đổi phân quyền. Danh sách nhân viên ở phạm vi chi nhánh
+được xem bởi mọi tài khoản đã đăng nhập.
+
+Backend có API đọc/đánh dấu thông báo; sự kiện chuyển kho, thay đổi quyền và
+cảnh báo hạn dùng tạo thông báo trong ứng dụng. Các thông báo gửi tới nhân viên
+được gửi bản sao tới tài khoản Admin hệ thống; thông báo về thay đổi quyền có
+nội dung riêng để Admin nhận biết nhân viên liên quan.
+
+Ngày hết hạn của từng dòng nhập hàng được lưu tại `stock_transfer_items.expiry_date`.
+Backend quét hàng ngày khi khởi động và mỗi 24 giờ; mặc định tạo cảnh báo khi còn
+không quá 30 ngày, gửi tới nhân viên đang hoạt động của chi nhánh và Admin hệ thống.
+Có thể đổi ngưỡng bằng `EXPIRY_ALERT_DAYS` trong `backend/.env`. Cảnh báo chỉ xét
+chi nhánh đang còn tồn kho cho SKU đó; tồn kho hiện được lưu tổng theo SKU, chưa
+theo dõi lượng còn lại riêng cho từng lô.
 
 Mật khẩu tài khoản lưu dạng hash scrypt (`accounts.password_hash`), không lưu chữ thô.
 
@@ -123,15 +144,25 @@ Quy tắc nghiệp vụ quan trọng nằm ở `services/`:
 Mật khẩu chung: `123456` — `accounts.role` có 3 giá trị: `ADMIN` (chủ hệ thống),
 `MANAGER` (Quản lý chi nhánh), `STAFF` (nhân viên); mọi nhân viên đều có tài khoản.
 
+`npm run db:accounts` cấp/đặt lại tài khoản cho **toàn bộ** nhân viên trong bảng `staff`
+(email lấy từ hồ sơ nhân viên, mật khẩu `123456`) và đồng bộ vai trò tài khoản theo chức
+danh: Quản lý → `MANAGER`, còn lại → `STAFF`. Tài khoản `ADMIN` là tài khoản chủ hệ thống,
+không gắn hồ sơ nhân viên.
+
+Tài khoản có trên CSDL demo hiện tại:
+
 | Email | Vai trò | Phạm vi |
 |---|---|---|
-| `admin@storeops.vn` | ADMIN | tất cả chi nhánh |
+| `thuan@gmail.com` | ADMIN | tất cả chi nhánh |
 | `minhanh@cuahang.vn` | MANAGER | Quận 1 |
-| `hoangnam@cuahang.vn` | STAFF | chỉ Quận 1 |
-| `ngocmai@cuahang.vn` | STAFF | chỉ Quận 1 |
-| `giahan@cuahang.vn` | MANAGER | chỉ Quận 3 |
-| `nhatminh@cuahang.vn` | STAFF | chỉ Quận 3 |
-| `tuananh@cuahang.vn` | STAFF (LOCKED) | test lỗi 403/401 |
+| `thu@gmail.com` | MANAGER | Quận 1 |
+| `hoangnam@cuahang.vn` | STAFF | Quận 1 |
+| `ngocmai@cuahang.vn` | STAFF | Quận 1 |
+| `giahan@cuahang.vn` | MANAGER | Quận 3 |
+| `nhatminh@cuahang.vn` | STAFF | Thủ Đức |
+
+> Sau `npm run db:reset`, ADMIN seed là `admin@storeops.vn`; sau `npm run db:accounts`,
+> tài khoản được tạo theo email của từng nhân viên nên danh sách có thể khác bảng trên.
 
 ## Endpoint
 

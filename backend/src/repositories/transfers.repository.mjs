@@ -21,7 +21,14 @@ const selectShortage = async (db, transferId) =>
   ).map(mapShortageLine);
 
 export const findTransferRow = (db, transferId) =>
-  db.get('SELECT * FROM stock_transfers WHERE id = ?', transferId);
+  db.get(
+    `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
+     FROM stock_transfers t
+     LEFT JOIN branches fb ON fb.id = t.from_branch_id
+     JOIN branches tb ON tb.id = t.to_branch_id
+     WHERE t.id = ?`,
+    transferId
+  );
 
 export const getTransfer = async (db, transferId) => {
   const row = await findTransferRow(db, transferId);
@@ -42,21 +49,25 @@ export const listTransfers = async (db, { branchId, type, status }) => {
   const params = [];
 
   if (branchId) {
-    where.push('(to_branch_id = ? OR from_branch_id = ?)');
+    where.push('(t.to_branch_id = ? OR t.from_branch_id = ?)');
     params.push(branchId, branchId);
   }
   if (type) {
-    where.push('type = ?');
+    where.push('t.type = ?');
     params.push(type);
   }
   if (status) {
-    where.push('status = ?');
+    where.push('t.status = ?');
     params.push(status);
   }
 
   const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   const rows = await db.all(
-    `SELECT * FROM stock_transfers ${clause} ORDER BY created_at DESC, id DESC`,
+    `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
+     FROM stock_transfers t
+     LEFT JOIN branches fb ON fb.id = t.from_branch_id
+     JOIN branches tb ON tb.id = t.to_branch_id
+     ${clause} ORDER BY t.created_at DESC, t.id DESC`,
     ...params
   );
 
@@ -99,18 +110,38 @@ export const insertTransfer = async (db, note) => {
   for (const item of note.items) {
     await db.run(
       `INSERT INTO stock_transfer_items
-         (transfer_id, item_id, item_name, quantity, unit, import_price)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         (transfer_id, item_id, item_name, quantity, unit, import_price, expiry_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       note.id,
       item.itemId,
       item.itemName,
       item.quantity,
       item.unit,
-      item.importPrice ?? null
+      item.importPrice ?? null,
+      item.expiryDate ?? null
     );
   }
 
   return getTransfer(db, note.id);
+};
+
+/** Ghi lại toàn bộ dòng hàng của phiếu (dùng khi sửa phiếu nhập). */
+export const replaceTransferItems = async (db, transferId, items) => {
+  await db.run('DELETE FROM dbo.stock_transfer_items WHERE transfer_id = ?', transferId);
+  for (const item of items) {
+    await db.run(
+      `INSERT INTO dbo.stock_transfer_items
+         (transfer_id, item_id, item_name, quantity, unit, import_price, expiry_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      transferId,
+      item.itemId,
+      item.itemName,
+      item.quantity,
+      item.unit,
+      item.importPrice ?? null,
+      item.expiryDate ?? null
+    );
+  }
 };
 
 const TRANSFER_COLUMNS = {

@@ -4,21 +4,24 @@ import { assertCanWrite, effectiveBranchId, isSystemAdmin } from '../middleware/
 import { AppError, badRequest, hasFields, notFound } from '../utils/errors.mjs';
 import { hashPassword } from '../utils/password.mjs';
 import { newId } from '../utils/ids.mjs';
+import { listBranchesByIds } from '../repositories/catalog.repository.mjs';
+import { notifyAccount } from '../repositories/notifications.repository.mjs';
 import {
   accountRoleOf,
   DEFAULT_STAFF_PASSWORD,
   PERMISSION_KEYS,
   ROLE_PRESETS,
   roleKeyOf,
+  staffRoleLabelOf,
 } from '../db/rows.mjs';
 import {
   deleteAccountByStaffId,
   emailTaken,
   findAccountByStaffId,
   findStaff,
+  getStaffPermissions,
   getStaffBranchIds,
   findStaffRow,
-  getStaffPermissions,
   insertAccount,
   insertStaff,
   listStaff,
@@ -41,6 +44,16 @@ const normalizePermissions = (input, fallback) =>
       typeof input?.[key] === 'boolean' ? input[key] : !!fallback?.[key],
     ])
   );
+
+const PERMISSION_LABELS = {
+  orders: 'Đơn hàng và thanh toán',
+  products: 'Thông tin sản phẩm',
+  pricing: 'Xem/chỉnh giá bán',
+  import: 'Nhập kho',
+  inventory: 'Quản lý kho hàng',
+  revenue: 'Doanh thu và lợi nhuận',
+  staff: 'Quản lý nhân viên',
+};
 
 const assertManagerMayManageMember = (auth, row, branchIds = [row.branch_id]) => {
   if (isSystemAdmin(auth)) return;
@@ -68,14 +81,11 @@ export const create = async (db, auth, body) => {
       ? body.branchIds.map(asText).filter(Boolean)
       : branchId ? [branchId] : []
   )];
-  const role = asText(body.role) || 'Bán hàng';
+  const role = staffRoleLabelOf(asText(body.role) || 'STAFF');
 
   const fields = {};
   if (!isSystemAdmin(auth) && roleKeyOf(role) === 'MANAGER') {
     throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được cấp chức danh Quản lý và tài khoản đăng nhập.');
-  }
-  if (!isSystemAdmin(auth) && body.permissions?.pricing === true) {
-    throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được cấp quyền điều chỉnh giá bán.');
   }
   if (!name) fields.name = 'Bắt buộc';
   if (!email) fields.email = 'Bắt buộc';
@@ -108,11 +118,13 @@ export const create = async (db, auth, body) => {
   }
 
   const roleKey = roleKeyOf(role);
-  const permissions = normalizePermissions(body.permissions, ROLE_PRESETS[roleKey]);
+  const permissions = normalizePermissions(
+    isSystemAdmin(auth) ? body.permissions : null,
+    ROLE_PRESETS[roleKey]
+  );
   // Nhân viên không bao giờ thấy chức năng quản lý nhân viên — chỉ Quản lý mới có.
   if (roleKey !== 'MANAGER') permissions.staff = false;
-  // Quyền xem giá do Admin cấp; Quản lý chi nhánh không tự cấp được.
-  if (!isSystemAdmin(auth)) permissions.pricing = ROLE_PRESETS[roleKey].pricing;
+  if (roleKey !== 'MANAGER') permissions.pricing = false;
 
   return withTransaction(async (tx) => {
     const id = newId('st');
@@ -244,34 +256,56 @@ export const update = async (db, auth, staffId, body) => {
 };
 
 export const updatePermissions = async (db, auth, staffId, body) => {
+  if (!isSystemAdmin(auth)) {
+    throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin được thay đổi phân quyền nhân viên.');
+  }
   const row = await findStaffRow(db, staffId);
   if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
-  assertManagerMayManageMember(auth, row, await getStaffBranchIds(db, staffId));
+  const assignedBranchIds = await getStaffBranchIds(db, staffId);
+  assertManagerMayManageMember(auth, row, assignedBranchIds);
+  const oldRoleKey = roleKeyOf(row.role);
+  const oldPermissions = normalizePermissions(
+    await getStaffPermissions(db, staffId),
+    ROLE_PRESETS[oldRoleKey]
+  );
 
-  const role = asText(body.role);
-  if (!role) throw badRequest('Thiếu vai trò nhân viên.', { role: 'Bắt buộc' });
-
-  if (!isSystemAdmin(auth) && roleKeyOf(role) === 'MANAGER') {
-    throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được cấp chức danh Quản lý.');
-  }
-  if (!isSystemAdmin(auth) && roleKeyOf(row.role) === 'MANAGER') {
-    throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được phân quyền cho tài khoản Quản lý.');
-  }
-  const existingPermissions = await getStaffPermissions(db, staffId);
-
-  const permissions = normalizePermissions(body.permissions, ROLE_PRESETS[roleKeyOf(role)]);
-  if (!isSystemAdmin(auth)) {
-    // Chỉ Admin được cấp hoặc thu hồi quyền xem giá và quyền quản lý nhân viên.
-    permissions.pricing = !!existingPermissions?.pricing;
-    permissions.staff = !!existingPermissions?.staff;
-  }
+  const requestedRole = asText(body.role);
+  if (!requestedRole) throw badRequest('Thiếu vai trò nhân viên.', { role: 'Bắt buộc' });
+  const requestedRoleLabel = staffRoleLabelOf(requestedRole);
+  const requestedRoleKey = roleKeyOf(requestedRoleLabel);
+  const permissions = normalizePermissions(body.permissions, ROLE_PRESETS[requestedRoleKey]);
+  // Quyền "Quản lý nhân viên" chính là cờ xác định MANAGER/STAFF.
+  const roleKey = permissions.staff ? 'MANAGER' : 'STAFF';
+  const role = staffRoleLabelOf(roleKey);
   // Nhân viên không bao giờ thấy chức năng quản lý nhân viên.
-  if (roleKeyOf(role) !== 'MANAGER') permissions.staff = false;
+  if (roleKey !== 'MANAGER') {
+    permissions.staff = false;
+    permissions.pricing = false;
+  }
 
   const targetAccount = await findAccountByStaffId(db, staffId);
   if (targetAccount?.role === 'ADMIN') {
     throw new AppError(403, 'FORBIDDEN', 'Không thể thay đổi tài khoản Admin.');
   }
+  const changedPermissions = PERMISSION_KEYS.filter(
+    (key) => oldPermissions[key] !== permissions[key]
+  );
+  const roleChanged = oldRoleKey !== roleKey;
+  const permissionChanged = changedPermissions.length > 0 || roleChanged;
+  const branchIds = assignedBranchIds.length > 0 ? assignedBranchIds : [row.branch_id];
+  const branches = await listBranchesByIds(db, branchIds);
+  const branchNames = branches.map((branch) => branch.name);
+  const branchDescription = branchNames.length > 0 ? branchNames.join(', ') : branchIds.join(', ');
+  const changedSummary = changedPermissions
+    .map((key) => `${PERMISSION_LABELS[key]}: ${permissions[key] ? 'đã bật' : 'đã tắt'}`)
+    .join('; ');
+  const currentRoleLabel = roleKey === 'MANAGER' ? 'Quản lý' : 'Nhân viên';
+  const notificationMessage = [
+    roleChanged ? `Vai trò hiện tại của bạn: ${currentRoleLabel}.` : '',
+    `Phạm vi chi nhánh: ${branchDescription}.`,
+    changedSummary ? `Quyền thay đổi: ${changedSummary}.` : '',
+  ].filter(Boolean).join(' ');
+  const notificationEventId = permissionChanged ? newId('perm') : null;
   return withTransaction(async (tx) => {
     await updateStaffRow(tx, staffId, { role });
     await setPermissions(tx, staffId, permissions);
@@ -287,6 +321,22 @@ export const updatePermissions = async (db, auth, staffId, body) => {
         passwordHash: hashPassword(DEFAULT_STAFF_PASSWORD),
         role: accountRoleOf(role),
         branchId: row.branch_id,
+      });
+    }
+    if (permissionChanged) {
+      await notifyAccount(tx, targetAccount?.user_id ?? staffId, {
+        type: 'STAFF_PERMISSION',
+        title: roleChanged && roleKey === 'STAFF'
+          ? 'Bạn đã được đổi quyền thành Nhân viên'
+          : 'Quyền truy cập của bạn đã thay đổi',
+        message: notificationMessage,
+        entityType: 'STAFF',
+        entityId: staffId,
+        idempotencyKey: notificationEventId,
+        adminCopy: {
+          title: 'Quyền truy cập nhân viên đã thay đổi',
+          message: `Quyền truy cập của ${row.name} đã thay đổi. ${notificationMessage}`,
+        },
       });
     }
     return { data: await findStaff(tx, staffId), message: 'Đã lưu phân quyền nhân viên' };

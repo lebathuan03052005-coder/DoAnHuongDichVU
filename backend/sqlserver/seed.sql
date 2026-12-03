@@ -146,17 +146,17 @@ GO
 
 -- staff (6 dòng)
 INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st1', N'b1', N'NV001', N'Nguyễn Minh Anh', N'090 123 4567', N'minhanh@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -37, SYSDATETIME()), DATEADD(MINUTE, -458303, SYSDATETIME()), DATEADD(MINUTE, -37, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st2', N'b1', N'NV002', N'Trần Hoàng Nam', N'091 234 5678', N'hoangnam@cuahang.vn', N'Bán hàng', N'ACTIVE', 1, 1, DATEADD(MINUTE, -45, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -45, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st3', N'b1', N'NV003', N'Lê Ngọc Mai', N'093 345 6789', N'ngocmai@cuahang.vn', N'Kho hàng', N'ACTIVE', 0, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), NULL, NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st4', N'b1', N'NV004', N'Phạm Tuấn Anh', N'094 456 7890', N'tuananh@cuahang.vn', N'Bán hàng', N'LOCKED', 1, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -12818, SYSDATETIME()), N'Nghỉ phép dài ngày, tạm khoá tài khoản', NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st2', N'b1', N'NV002', N'Trần Hoàng Nam', N'091 234 5678', N'hoangnam@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -45, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -45, SYSDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st3', N'b1', N'NV003', N'Lê Ngọc Mai', N'093 345 6789', N'ngocmai@cuahang.vn', N'Nhân viên', N'ACTIVE', 0, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), NULL, NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st4', N'b1', N'NV004', N'Phạm Tuấn Anh', N'094 456 7890', N'tuananh@cuahang.vn', N'Nhân viên', N'LOCKED', 1, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -12818, SYSDATETIME()), N'Nghỉ phép dài ngày, tạm khoá tài khoản', NULL);
 INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st5', N'b2', N'NV101', N'Phạm Gia Hân', N'090 911 1222', N'giahan@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -40, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -40, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st6', N'b3', N'NV201', N'Đỗ Nhật Minh', N'091 833 3444', N'nhatminh@cuahang.vn', N'Bán hàng', N'ACTIVE', 1, 1, DATEADD(MINUTE, -100, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -100, SYSDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st6', N'b3', N'NV201', N'Đỗ Nhật Minh', N'091 833 3444', N'nhatminh@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -100, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -100, SYSDATETIME()), NULL, NULL);
 GO
 
 -- staff_permissions (42 dòng)
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'products', 1);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'pricing', 1);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'pricing', 0);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'inventory', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1', N'revenue', 1);
@@ -164,27 +164,27 @@ INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st1'
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'products', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'pricing', 0);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'import', 0);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'inventory', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'revenue', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st2', N'staff', 0);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'orders', 0);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'products', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'pricing', 0);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'inventory', 1);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'revenue', 0);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'revenue', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st3', N'staff', 0);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'products', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'pricing', 0);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'import', 0);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'inventory', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'revenue', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st4', N'staff', 0);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'products', 1);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'pricing', 1);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'pricing', 0);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'inventory', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5', N'revenue', 1);
@@ -192,7 +192,7 @@ INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st5'
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'orders', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'products', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'pricing', 0);
-INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'import', 0);
+INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'import', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'inventory', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'revenue', 1);
 INSERT INTO dbo.staff_permissions (staff_id, permission, enabled) VALUES (N'st6', N'staff', 0);

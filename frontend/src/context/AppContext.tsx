@@ -27,6 +27,7 @@ import {
   setUnauthorizedHandler,
   staffService,
   SubmitPurchaseInput,
+  UpdatePurchaseReceiptInput,
   USE_MOCK,
   ChangePasswordInput,
   UpdateProfileInput,
@@ -53,6 +54,7 @@ interface AppContextType {
   allBranches: Branch[];
   switchBranch: (branchId: string) => void;
   isAdmin: boolean;
+  canViewStaff: boolean;
   /** Quyền thao tác theo bảng staff_permissions (khớp kiểm tra ở backend) */
   can: (permission: StaffPermissionKey) => boolean;
   isLoadingData: boolean;
@@ -91,6 +93,8 @@ interface AppContextType {
     barcode?: string;
   }) => void;
   submitPurchase: (input: SubmitPurchaseInput) => Promise<void>;
+  /** Sửa phiếu nhập đã lưu (nhập sai) — tồn kho điều chỉnh theo chênh lệch */
+  updatePurchase: (noteId: string, input: UpdatePurchaseReceiptInput) => Promise<void>;
 
   /** Nhân viên & Phân quyền */
   staff: Staff[];
@@ -189,9 +193,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const can = useCallback(
     (permission: StaffPermissionKey) => {
       if (isAdmin) return true;
-      // Chức năng nhân viên chỉ dành cho Quản lý — nhân viên không bao giờ thấy,
-      // kể cả khi bảng quyền còn dữ liệu cũ.
-      if (permission === 'staff' && currentUser.staffRole !== 'Quản lý') return false;
+      if (
+        (permission === 'staff' || permission === 'pricing') &&
+        currentUser.staffRole !== 'Quản lý'
+      ) return false;
       if (permission === 'revenue' && currentUser.staffRole === 'Quản lý') return true;
       return !!currentUser.permissions?.[permission];
     },
@@ -228,7 +233,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetBranch = activeIsAdmin ? undefined : branchOverride ?? activeUser.branchId;
       // Chỉ gọi API cho phần được cấp quyền; server cũng chặn (403) nếu gọi trực tiếp.
       const allowed = (permission: StaffPermissionKey) =>
-        activeIsAdmin || !!activeUser.permissions?.[permission];
+        activeIsAdmin ||
+        (!(
+          (permission === 'staff' || permission === 'pricing') &&
+          activeUser.staffRole !== 'Quản lý'
+        ) &&
+          !!activeUser.permissions?.[permission]);
       const branchesRes = await authService.getBranches();
       const assignedBranchIds = activeIsAdmin
         ? []
@@ -245,8 +255,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             )
         : Promise.resolve([]);
       const [ordersRes, inventoryRes, transfersRes, staffRes] = await Promise.all([
+        // Dashboard chỉ cần đơn gần nhất; màn Đơn hàng tự phân trang qua API.
         allowed('orders')
-          ? orderService.getOrders({ branchId: targetBranch, period: 'THIS_MONTH', page: 1, limit: 500 })
+          ? orderService.getOrders({ branchId: targetBranch, page: 1, limit: 20 })
           : Promise.resolve([]),
         allowed('inventory') ? inventoryService.getInventory(targetBranch) : Promise.resolve([]),
         allowed('inventory') ? inventoryService.getTransfers(targetBranch) : Promise.resolve([]),
@@ -515,7 +526,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...item,
           currentStock,
           isLowStock: currentStock <= item.minThreshold,
-          ...(line.importPrice !== undefined ? { lastImportPrice: line.importPrice } : {}),
+          ...(line.importPrice !== undefined && can('pricing')
+            ? { lastImportPrice: line.importPrice }
+            : {}),
         };
       })
     );
@@ -550,6 +563,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const submitPurchase = async (input: SubmitPurchaseInput) => {
     try {
       const res = await inventoryService.submitPurchase(input);
+      // Hiện ngay phiếu nhập vừa lưu ở tab Phiếu kho (không phải kéo làm mới).
+      if (res.note) setTransfers((prev) => [res.note as StockTransferNote, ...prev]);
       input.newProducts.forEach((product) => createInventoryProduct(product));
       receiveStock(
         input.lines.map((line) => ({
@@ -562,6 +577,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showSuccess(res.message ?? `Đã lưu phiếu nhập ${input.code}`);
     } catch (error) {
       showError(error, 'Không thể lưu phiếu nhập kho.');
+      throw error;
+    }
+  };
+
+  /** Sửa phiếu nhập đã lưu rồi tải lại tồn kho/phiếu để khớp lần cập nhật cuối. */
+  const updatePurchase = async (noteId: string, input: UpdatePurchaseReceiptInput) => {
+    try {
+      const res = await inventoryService.updatePurchaseReceipt(noteId, input);
+      if (res.note) {
+        setTransfers((prev) =>
+          prev.map((note) => (note.id === noteId ? (res.note as StockTransferNote) : note))
+        );
+      }
+      showSuccess(res.message ?? 'Đã cập nhật phiếu nhập');
+      await refreshAll();
+    } catch (error) {
+      showError(error, 'Không thể cập nhật phiếu nhập.');
       throw error;
     }
   };
@@ -625,7 +657,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await staffService.updatePermissions(staffId, { role, permissions });
       setStaff((prev) =>
-        prev.map((member) => (member.id === staffId ? { ...member, role, permissions } : member))
+        prev.map((member) =>
+          member.id === staffId
+            ? {
+                ...member,
+                role: res.staff?.role ?? role,
+                permissions: res.staff?.permissions ?? permissions,
+              }
+            : member
+        )
       );
       showSuccess(res.message ?? 'Đã lưu phân quyền nhân viên');
     } catch (error) {
@@ -701,6 +741,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         allBranches,
         switchBranch,
         isAdmin,
+        canViewStaff: can('staff'),
         can,
         isLoadingData,
         dataError,
@@ -719,6 +760,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         receiveStock,
         createInventoryProduct,
         submitPurchase,
+    updatePurchase,
         staff,
         findStaff,
         addStaff,

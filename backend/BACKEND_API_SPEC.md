@@ -125,11 +125,13 @@ App **không bao giờ** gửi `branchId=ALL`. Ở màn Đơn hàng, lựa chọ
 | :--- | :--- | :--- |
 | `ADMIN`, xem toàn hệ thống | **không có** tham số | Dữ liệu **tất cả chi nhánh** |
 | `ADMIN`, xem 1 chi nhánh | `"b1"` | Chỉ chi nhánh đó |
-| `MANAGER` | **không có** hoặc `branchId` khác chi nhánh của mình | **Luôn** chỉ dữ liệu `user.branchId` (bỏ qua tham số, không trả 403) |
+| `MANAGER` / `STAFF`, chi nhánh chính | **không có** tham số | Dữ liệu chi nhánh chính (`user.branchId`) |
+| `MANAGER` / `STAFF`, chi nhánh được gán | ID có trong `user.branchIds` | Chỉ dữ liệu chi nhánh đó |
+| `MANAGER` / `STAFF`, chi nhánh không được gán | ID không có trong `user.branchIds` | `403 FORBIDDEN` |
 
-Quy ước chung cho mọi endpoint có `branchId`: **bỏ trống = tất cả** (chỉ với `ADMIN`), có giá trị = đúng chi nhánh đó. Nếu client gửi chuỗi `"ALL"` (dữ liệu cũ), backend coi như **bỏ trống**.
+Quy ước chung: Admin bỏ trống để lấy toàn bộ; nhân viên bỏ trống để lấy chi nhánh chính. Nhân viên nhiều chi nhánh chỉ được yêu cầu đúng ID đã gán. `"ALL"` chỉ hợp lệ với Admin.
 
-`MANAGER` gọi endpoint ghi (tạo phiếu, nhận hàng, sửa nhân viên…) trên chi nhánh khác → `403 FORBIDDEN`.
+Endpoint ghi cũng kiểm tra chi nhánh đích có trong danh sách được gán; chi nhánh không được gán → `403 FORBIDDEN`.
 
 ### 4.2. Quy tắc tính thu ngân đang trong ca
 
@@ -227,7 +229,7 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 
 **Request Body:**
 ```json
-{ "email": "admin@storeops.vn", "password": "123456" }
+{ "email": "minhanh@cuahang.vn", "password": "123456" }
 ```
 
 **Response `data`:**
@@ -235,11 +237,13 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 {
   "accessToken": "eyJhbGciOi...",
   "user": {
-    "id": "u1",
-    "name": "Quản lý Nguyễn",
-    "email": "admin@storeops.vn",
-    "role": "ADMIN",
-    "branchId": "b1"
+    "id": "st1",
+    "name": "Nguyễn Minh Anh",
+    "email": "minhanh@cuahang.vn",
+    "role": "MANAGER",
+    "staffRole": "Quản lý",
+    "branchId": "b1",
+    "branchIds": ["b1"]
   },
   "branches": [
     {
@@ -252,9 +256,11 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 }
 ```
 
+Với tài khoản nhân viên, `user.branchId` là chi nhánh chính và `user.branchIds` là danh sách chi nhánh Admin đã phân công. Danh sách này cũng được trả bởi `GET /api/auth/me`; chi nhánh không nằm trong danh sách sẽ bị từ chối ở API.
+
 * `user.role`: `"ADMIN"` (chủ hệ thống) | `"MANAGER"` (Quản lý chi nhánh) | `"STAFF"` (nhân viên). Mọi nhân viên đều có tài khoản đăng nhập (mật khẩu mặc định `123456`).
 * `user.branchId`: **bắt buộc** với `MANAGER` và `STAFF`; với `ADMIN` có thể `null` (app tự chọn chi nhánh đầu tiên trong `branches`).
-* `branches`: **danh mục chi nhánh** — trả **tất cả** chi nhánh cho mọi vai trò, vì `MANAGER` vẫn cần chọn "chi nhánh nhận" khi tạo phiếu chuyển kho. Giới hạn dữ liệu vẫn áp dụng ở từng endpoint theo mục 4.1 (không giới hạn danh mục).
+* `branches`: tài khoản Admin nhận toàn bộ danh mục; tài khoản nhân viên chỉ nhận các chi nhánh được phân công.
 * Sai mật khẩu → `401`, `error.code = "INVALID_CREDENTIALS"`, message tiếng Việt hiển thị thẳng cho người dùng (VD "Email hoặc mật khẩu không đúng.").
 * Tài khoản `LOCKED` → `403`, `error.code = "ACCOUNT_LOCKED"`.
 
@@ -264,7 +270,11 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 
 #### `GET /api/branches`
 
-**Response `data`:** `Branch[]`. System Admin sees all branches; a staff account sees only branches assigned to its profile.
+**Query Params (tuỳ chọn):** `all` (`true` | `1`) trả **toàn bộ** chi nhánh — dùng cho bộ chọn chi nhánh nhận khi chuyển hàng. Mặc định: System Admin thấy toàn bộ, tài khoản nhân viên chỉ thấy chi nhánh được phân công.
+
+> `all=true` chỉ trả danh mục chi nhánh (tên/địa chỉ), **không** cấp quyền xem tồn kho, đơn hàng hay nhân viên của chi nhánh khác.
+
+**Response `data`:** `Branch[]`.
 ```json
 [{ "id": "b1", "name": "Chi nhánh Quận 1", "address": "...", "isMainBranch": true }]
 ```
@@ -328,7 +338,7 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 
 **Query Params (tuỳ chọn):** `branchId`, `period` (`TODAY` | `THIS_WEEK` | `THIS_MONTH`), `status` (`COMPLETED` | `PENDING` | `CANCELLED`), `cashierId`, `page`, `limit`
 
-* `branchId` **bỏ trống = tất cả chi nhánh** (chỉ `ADMIN`). App không gửi `ALL`.
+* `branchId` bỏ trống = chi nhánh chính với tài khoản nhân viên; nhân viên nhiều chi nhánh có thể chọn chi nhánh được gán. Bỏ trống = tất cả chi nhánh chỉ với `ADMIN`. App không gửi `ALL`.
 * `status` bỏ trống = mọi trạng thái (app lọc "Tất cả" phía client, không gửi `ALL`).
 
 **Response `data`:** **mảng** `Order[]` — không bọc object.
@@ -390,7 +400,7 @@ Backend **bắt buộc kiểm tra lại**, không tin số client:
 
 #### `GET /api/inventory`
 
-**Query Params:** `branchId` (bỏ trống = tất cả chi nhánh, chỉ `ADMIN`)
+**Query Params:** `branchId` (bỏ trống = chi nhánh chính với tài khoản nhân viên; Admin bỏ trống để xem tất cả; nhân viên chỉ được yêu cầu chi nhánh đã phân công)
 
 **Response `data`:** mảng `InventoryItem[]`
 
@@ -457,6 +467,7 @@ Phiếu nhập hàng từ nhà cung cấp. **Đây là nguồn tạo phiếu `IM
       "branchId": "b1",
       "quantity": 10,
       "importPrice": 150000,
+      "expiryDate": "2027-12-31",
       "supplier": "Nhà phân phối FitPro"
     }
   ]
@@ -480,7 +491,7 @@ Phiếu nhập hàng từ nhà cung cấp. **Đây là nguồn tạo phiếu `IM
    | `handledByName` | `receiverName` |
    | `receiverName` | `receiverName` |
    | `note` | `note` |
-   | `items` | một dòng cho mỗi `lines`: `{ "itemId": <id dòng tồn kho đích>, "itemName": <tên sản phẩm>, "quantity": <quantity>, "unit": <unit>, "importPrice": <giá nhập mỗi đơn vị> }` |
+   | `items` | một dòng cho mỗi `lines`, có thêm `expiryDate` nếu đã nhập hạn sử dụng |
    | `shortageItems` | `[]` |
    | `shortageNote` / `shortageReportedAt` | `null` |
 
@@ -491,6 +502,7 @@ Phiếu nhập hàng từ nhà cung cấp. **Đây là nguồn tạo phiếu `IM
 * `code` **duy nhất toàn hệ thống**. Trùng → `409`, `error.code = "CODE_ALREADY_EXISTS"`, message "Mã phiếu này đã tồn tại." (App sinh mã dạng `PN-xxxx` phía client, có thể trùng khi nhiều máy nhập cùng lúc — nên chấp nhận retry với mã mới.)
 * `lines` rỗng → `400 VALIDATION_ERROR`. `quantity <= 0` → `400`.
 * `importPrice` là giá nhập thực tế theo đơn vị sản phẩm, bắt buộc lớn hơn `0`; backend lưu giá này cùng dòng phiếu để báo cáo lợi nhuận.
+* `expiryDate` không bắt buộc; nếu có phải là ngày hợp lệ dạng `YYYY-MM-DD`, từ hôm nay trở đi. Cảnh báo được gửi khi còn không quá `EXPIRY_ALERT_DAYS` ngày (mặc định 30).
 * `newProducts[].sku` đã tồn tại → `409` `SKU_ALREADY_EXISTS`, hoặc backend tự dùng sản phẩm cũ và chỉ cộng tồn (chọn một hành vi và ghi rõ trong tài liệu nội bộ; app hiện chặn trùng SKU phía client).
 * Mọi `lines[].branchId` phải trùng `branchId` của phiếu; nếu khác → `400`.
 * Phiếu nhập **phải xuất hiện** trong `GET /api/stock-transfers?branchId=...` ngay sau khi tạo.
@@ -504,6 +516,67 @@ Phiếu nhập hàng từ nhà cung cấp. **Đây là nguồn tạo phiếu `IM
 }
 ```
 App hiện chỉ dùng `message`; trả thêm `note` để màn Phiếu kho mở đúng phiếu vừa tạo.
+
+Lưu ý: lưu phiếu nhập thành công sẽ **xoá mọi nháp** cùng `code` của chính tài khoản đang đăng nhập.
+
+#### `PATCH /api/purchase-receipts/:id`
+
+Sửa phiếu nhập đã lưu (nhập sai số lượng/giá). Tồn kho điều chỉnh **theo chênh lệch** so với lần lưu trước, nên tồn kho luôn khớp lần cập nhật cuối.
+
+**Request Body:**
+```json
+{
+  "receiverName": "Nguyễn Minh Anh",
+  "note": "Đã kiểm lại hàng",
+  "lines": [{ "itemId": "i1", "quantity": 7, "importPrice": 95000 }]
+}
+```
+
+**Ràng buộc:**
+
+* Chỉ phiếu `type = "IMPORT"` và `status = "RECEIVED"` mới sửa được; phiếu chuyển kho → `400`, phiếu chưa/đã xử lý khác → `409 RECEIPT_NOT_EDITABLE`.
+* `lines` phải **đúng số mặt hàng đã có** trong phiếu (không thêm/bớt dòng), `itemId` phải thuộc phiếu, `quantity > 0`.
+* `importPrice` tuỳ chọn: bỏ trống = giữ giá đã lưu (dùng cho tài khoản không có quyền giá); có giá trị thì lưu làm giá nhập mới nhất của sản phẩm.
+* Tồn kho sau sửa = `tồn hiện tại + (quantity mới − quantity cũ)`; giảm quá tồn → `409 INSUFFICIENT_STOCK`.
+* Cần quyền `import` và chi nhánh nhận thuộc chi nhánh được phân công.
+
+**Response `data`:** `StockTransferNote` đã cập nhật (bỏ `importPrice` nếu tài khoản không có quyền giá).
+
+#### `GET /api/purchase-drafts`
+
+Nháp phiếu nhập của **tài khoản đang đăng nhập** — còn nguyên sau khi đăng xuất; nháp chỉ mất khi người dùng bấm Hủy hoặc lưu phiếu nhập xong.
+
+**Response `data`:** `PurchaseDraft[]`, mới cập nhật trước.
+```json
+[
+  {
+    "id": "pd-1",
+    "code": "PN-0126",
+    "branchId": "b1",
+    "createdByName": "Nguyễn Minh Anh",
+    "updatedAt": "2026-12-03T09:48:29.000Z",
+    "receiverName": "Nguyễn Minh Anh",
+    "note": "Hàng giao sáng thứ Sáu",
+    "lines": [
+      { "key": "draft-0", "sku": "SP-001", "name": "Áo thun thể thao nam Pro", "unit": "cái", "stock": 5, "quantity": 2, "priceDigits": "90000", "supplier": "Công ty TNHH Nước giải khát Sài Gòn" }
+    ]
+  }
+]
+```
+
+#### `PUT /api/purchase-drafts/:id`
+
+Tạo hoặc cập nhật nháp (upsert, id do app sinh).
+
+**Request Body:** `{ code, branchId, receiverName?, note?, lines }` — `lines` giữ nguyên cấu trúc dòng hàng của màn Nhập hàng.
+
+**Ràng buộc:** `code` và `branchId` bắt buộc; `lines` 1…200 dòng; `branchId` phải thuộc chi nhánh được phân công → nếu không `403`.
+
+**Response `data`:** `PurchaseDraft` đầy đủ như trên.
+
+#### `DELETE /api/purchase-drafts/:id`
+
+Xoá nháp của chính tài khoản (bấm Hủy). Không tìm thấy → `404`. Response `data: null`.
 
 #### `GET /api/stock-transfers`
 
@@ -601,7 +674,7 @@ Tạo phiếu chuyển kho giữa hai chi nhánh.
 * `quantity > 0` và `<= currentStock` của dòng nguồn → nếu vượt `400 INSUFFICIENT_STOCK` (`fields` chỉ rõ `itemId`).
 * `code` duy nhất → trùng `409 CODE_ALREADY_EXISTS`.
 * **Không** đụng tồn kho ở bước này (kể cả "giữ hàng"). Tồn kho chỉ đổi khi `RECEIVED`/`SHORTAGE`.
-* `MANAGER` chỉ được tạo phiếu có `fromBranchId` = chi nhánh của mình.
+* `MANAGER`/`STAFF` chỉ cần `fromBranchId` nằm trong danh sách chi nhánh được phân công; `toBranchId` có thể là **bất kỳ** chi nhánh nào của hệ thống (tồn kho đích chỉ cộng khi chính chi nhánh nhận xác nhận).
 
 **Response `data`:** object `StockTransferNote` đầy đủ do server lưu (`id`, `createdAt`, `status: "PENDING"`).
 
@@ -613,7 +686,7 @@ Không body.
 
 * Phiếu không tồn tại → `404`.
 * Không còn `PENDING` → `409 TRANSFER_ALREADY_PROCESSED`.
-* `MANAGER` không thuộc `toBranchId` → `403` (chỉ chi nhánh nhận được xác nhận).
+* `MANAGER`/`STAFF` không được phân công `toBranchId` → `403` (chỉ chi nhánh nhận được xác nhận).
 
 **Response `data`:** `StockTransferNote` đã cập nhật.
 
@@ -646,7 +719,9 @@ Không body.
 
 #### `GET /api/staff`
 
-**Query Params:** `branchId` (bỏ trống = chi nhánh chính với tài khoản nhân viên, tất cả chỉ `ADMIN`; nhân viên nhiều chi nhánh được chọn trong các chi nhánh đã phân công)
+**Query Params:** `branchId` (bỏ trống = chi nhánh chính với tài khoản nhân viên, tất cả với `ADMIN`; nhân viên nhiều chi nhánh được chọn trong các chi nhánh đã phân công)
+
+Mọi tài khoản đăng nhập được xem danh sách nhân viên trong các chi nhánh mình được phân công. Các thao tác quản lý cần quyền `staff`.
 
 **Response `data`:** mảng `Staff[]`
 
@@ -672,7 +747,7 @@ Không body.
     "permissions": {
       "orders": true,
       "products": true,
-      "pricing": true,
+      "pricing": false,
       "import": true,
       "inventory": true,
       "revenue": true,
@@ -685,6 +760,7 @@ Không body.
 * **Không trả `citizenId`** (CCCD) trong bất kỳ response danh sách hay chi tiết nào — chỉ nhận lúc tạo và lưu server-side.
 * `isActiveInShift` server tính theo 4.2; `lastActivePOSAt`, `lastLoginAt`, `joinedAt`, `lockReason` trả `null` khi chưa có.
 * `permissions` luôn đủ **7 khoá**: `orders`, `products`, `pricing`, `import`, `inventory`, `revenue`, `staff`. Thiếu khoá → app hiểu là `false`.
+* Nhân viên và Quản lý mặc định có quyền nghiệp vụ cửa hàng, nhưng không xem giá bán. Chỉ Admin xem/chỉnh giá; Admin có thể cấp `pricing` cho Quản lý để xem/chỉnh giá bán danh mục dùng chung trên toàn hệ thống. Staff luôn bị chặn quyền giá và quyền xem danh sách nhân viên.
 
 #### `POST /api/staff`
 
@@ -698,13 +774,13 @@ Không body.
   "citizenId": "079200012345",
   "email": "thanhha@cuahang.vn",
   "password": "******",
-  "role": "Bán hàng",
+  "role": "Nhân viên",
   "isCashier": true,
   "permissions": {
     "orders": true,
     "products": true,
     "pricing": false,
-    "import": false,
+    "import": true,
     "inventory": true,
     "revenue": true,
     "staff": false
@@ -717,19 +793,24 @@ Không body.
 * `citizenId` tuỳ chọn, chỉ dùng để lưu/đối soát, không trả lại.
 * `email` duy nhất toàn hệ thống → trùng `409 EMAIL_ALREADY_EXISTS` + `fields.email`.
 * `branchId` phải tồn tại → `400`.
-* `role` là chuỗi hiển thị tự do (`"Quản lý"`, `"Bán hàng"`, `"Kho hàng"`).
+* `role` chỉ nhận `"Quản lý"` hoặc `"Nhân viên"`; các vai trò cũ được chuẩn hoá thành `"Nhân viên"`.
+* Quản lý và Nhân viên có quyền nghiệp vụ cửa hàng theo preset; chỉ Admin được cấp quyền xem/chỉnh giá cho Quản lý.
 
 **Response `data`:** object `Staff` mới tạo, **bắt buộc có** `id`, `code`, `joinedAt`, `status`, `isCashier`, `isLoggedInPOS`, `isActiveInShift`, `permissions` — app dùng ngay để render dòng mới mà không gọi lại danh sách.
 
 #### `PATCH /api/staff/:id`
 
-**Request Body:** `{ "phone"?: string, "email"?: string, "name"?: string, "branchId"?: string }`
+**Request Body:** `{ "phone"?: string, "email"?: string, "name"?: string, "branchId"?: string, "branchIds"?: string[] }`
+
+`branchIds` phải có ít nhất một chi nhánh và chứa `branchId` chính. Chỉ Admin được thay đổi phân công nhiều chi nhánh.
 
 **Response `data`:** object `Staff` đã cập nhật (app dùng để thay dòng trong danh sách). Email trùng → `409 EMAIL_ALREADY_EXISTS`.
 
 #### `PATCH /api/staff/:id/permissions`
 
 **Request Body:** `{ "role": string, "permissions": StaffPermissions }`
+
+Chỉ Admin được thay đổi vai trò hoặc quyền của nhân viên. Quản lý và nhân viên khác chỉ xem được cấu hình quyền hiện tại.
 
 **Response `data`:** object `Staff` đã cập nhật.
 
@@ -818,5 +899,9 @@ Các endpoint yêu cầu đăng nhập; dữ liệu luôn được giới hạn 
 | GET | `/api/notifications?limit=50` | Trả danh sách mới nhất và số chưa đọc; `limit` từ 1 đến 100. |
 | PATCH | `/api/notifications/:id/read` | Đánh dấu một thông báo đã đọc; gọi lặp lại vẫn thành công nếu thông báo thuộc tài khoản. |
 | PATCH | `/api/notifications/read-all` | Đánh dấu tất cả thông báo của tài khoản đã đọc. |
+| GET | `/api/cleanup-requests/pending` | Phiếu dọn dẹp đang chờ của tài khoản; không có thì `data: null`. |
+| PATCH | `/api/cleanup-requests/:id/decline` | Từ chối dọn dẹp phiếu đang chờ của chính tài khoản. |
 
-Response `GET` có dạng `{ "data": { "items": [], "unreadCount": 0 } }`. Mỗi item có `id`, `type`, `title`, `message`, `isRead`, `createdAt` và các trường điều hướng tùy chọn `targetPath`, `entityType`, `entityId`. Bảng lưu trữ và API đã có; các luồng nghiệp vụ hiện chưa tự phát sinh thông báo.
+Mỗi tuần backend tạo một phiếu dọn dẹp cho tài khoản có thông báo **đã đọc** cũ hơn `CLEANUP_RETENTION_DAYS` (mặc định 7 ngày) và gửi thông báo loại `CLEANUP` kèm mã phiếu, số thông báo và hạn xử lý. Người dùng có `CLEANUP_GRACE_DAYS` (mặc định 7 ngày) để từ chối; từ chối thì giữ nguyên thông báo, không từ chối thì hệ thống tự xoá đúng các thông báo đã chụp trong phiếu. Phiếu mới chỉ được tạo khi tài khoản không còn phiếu đang chờ và phiếu gần nhất đã quá `CLEANUP_WEEKLY_DAYS` (mặc định 7 ngày). Thông báo **chưa đọc** không bao giờ bị dọn dẹp. Khi từ chối, các thông báo trong phiếu được giữ làm danh sách miễn và không bị chụp lại ở các tuần sau. Sau khi từ chối/hoàn tất, thông báo `CLEANUP` của phiếu được cập nhật lại nội dung và đánh dấu đã đọc để không còn câu "sẽ bị xoá" sai. Mỗi item phiếu dọn dẹp có `id`, `notificationCode`, `itemCount`, `status`, `createdAt`, `expiresAt`.
+
+Response `GET` có dạng `{ "data": { "items": [], "unreadCount": 0 } }`. Mỗi item có `id`, `type`, `title`, `message`, `isRead`, `createdAt` và các trường điều hướng tùy chọn `targetPath`, `entityType`, `entityId`. Phiếu chuyển kho tạo thông báo cho nhân viên đang hoạt động thuộc cả chi nhánh gửi và nhận khi phiếu được tạo, nhận hàng, báo thiếu hoặc huỷ; các thông báo này mở tab Phiếu kho. Mọi thông báo gửi tới tài khoản nhân viên đều có bản sao gửi tới Admin hệ thống. Khi quyền hoặc vai trò nhân viên được đổi, nhân viên nhận thông báo liệt kê quyền thay đổi và các chi nhánh áp dụng; Admin nhận bản sao có nêu tên nhân viên liên quan. Việc đọc thông báo được theo dõi riêng trên từng tài khoản.

@@ -254,11 +254,15 @@ export const changePassword = async (db, auth, body) => {
   return { data: null, message: 'Đã đổi mật khẩu đăng nhập' };
 };
 
-export const branches = async (db, auth, requested) => {
+/**
+ * Danh mục chi nhánh. `options.all` trả toàn bộ chi nhánh (chỉ tên/địa chỉ) để
+ * màn Chuyển hàng chọn được chi nhánh nhận bất kỳ — không cấp quyền xem dữ liệu
+ * của chi nhánh khác.
+ */
+export const branches = async (db, auth, requested, options = {}) => {
+  if (isSystemAdmin(auth) || options.all) return { data: await listBranches(db) };
   const branchId = effectiveBranchId(auth, requested);
   return {
-    data: isSystemAdmin(auth)
-      ? await listBranches(db)
-      : await listBranchesByIds(db, auth.branchIds?.length ? auth.branchIds : [branchId]),
+    data: await listBranchesByIds(db, auth.branchIds?.length ? auth.branchIds : [branchId]),
   };
 };

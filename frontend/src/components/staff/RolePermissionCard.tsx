@@ -9,7 +9,7 @@ interface RolePermissionCardProps {
 }
 
 export const RolePermissionCard: React.FC<RolePermissionCardProps> = ({
-  roles = ['Quản lý', 'Bán hàng', 'Kho hàng'],
+  roles = ['Quản lý', 'Nhân viên'],
   onPress,
 }) => {
   return (
@@ -20,7 +20,9 @@ export const RolePermissionCard: React.FC<RolePermissionCardProps> = ({
 
       <View style={styles.textCol}>
         <Text style={styles.title}>Vai trò & phân quyền</Text>
-        <Text style={styles.subTitle}>{roles.join(' · ')}</Text>
+        <Text style={styles.subTitle} numberOfLines={1}>
+          {roles.join(' · ')}
+        </Text>
       </View>
 
       <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
@@ -52,6 +54,7 @@ const styles = StyleSheet.create({
   },
   textCol: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 13,

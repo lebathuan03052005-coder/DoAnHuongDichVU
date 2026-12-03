@@ -8,6 +8,7 @@ interface InventorySummaryCardProps {
   lowStockCount: number;
   outOfStockCount: number;
   stockValue: number;
+  showStockValue?: boolean;
 }
 
 export const InventorySummaryCard: React.FC<InventorySummaryCardProps> = ({
@@ -15,13 +16,17 @@ export const InventorySummaryCard: React.FC<InventorySummaryCardProps> = ({
   lowStockCount,
   outOfStockCount,
   stockValue,
+  showStockValue = true,
 }) => {
   return (
     <View style={styles.card}>
-      <Text style={styles.label}>Giá trị tồn kho</Text>
-      <Text style={styles.amount}>{formatCurrency(stockValue)}</Text>
-
-      <View style={styles.divider} />
+      {showStockValue && (
+        <>
+          <Text style={styles.label}>Giá trị tồn kho</Text>
+          <Text style={styles.amount}>{formatCurrency(stockValue)}</Text>
+          <View style={styles.divider} />
+        </>
+      )}
 
       <View style={styles.statsRow}>
         <View style={styles.statCol}>

@@ -27,10 +27,14 @@ export const registerAuthRoutes = (router) => {
   );
 
   // Danh sách chi nhánh cần cho mọi bộ lọc — chỉ cần đăng nhập, vẫn bị giới hạn
-  // chi nhánh ở tầng service (effectiveBranchId).
+  // chi nhánh ở tầng service (effectiveBranchId). `?all=true` trả toàn bộ chi
+  // nhánh cho bộ chọn chi nhánh nhận khi chuyển hàng.
   router.get(
     '/api/branches',
-    ({ db, auth, query }) => authService.branches(db, auth, query.branchId),
+    ({ db, auth, query }) =>
+      authService.branches(db, auth, query.branchId, {
+        all: query.all === 'true' || query.all === '1',
+      }),
     { permission: null }
   );
 };

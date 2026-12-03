@@ -11,6 +11,9 @@ GO
 
 -- Xoá theo thứ tự phụ thuộc (chạy lại được nhiều lần)
 DROP VIEW IF EXISTS dbo.inventory_detail;
+DROP TABLE IF EXISTS dbo.expired_disposal_evidence;
+DROP TABLE IF EXISTS dbo.expired_disposals;
+DROP TABLE IF EXISTS dbo.inventory_lots;
 DROP TABLE IF EXISTS dbo.stock_transfer_shortage_lines;
 DROP TABLE IF EXISTS dbo.stock_transfer_items;
 DROP TABLE IF EXISTS dbo.stock_transfers;
@@ -19,6 +22,8 @@ DROP TABLE IF EXISTS dbo.orders;
 DROP TABLE IF EXISTS dbo.inventory;
 DROP TABLE IF EXISTS dbo.products;
 DROP TABLE IF EXISTS dbo.staff_permissions;
+DROP TABLE IF EXISTS dbo.cleanup_request_items;
+DROP TABLE IF EXISTS dbo.cleanup_requests;
 DROP TABLE IF EXISTS dbo.notifications;
 DROP TABLE IF EXISTS dbo.accounts;
 DROP TABLE IF EXISTS dbo.staff;
@@ -160,6 +165,7 @@ CREATE TABLE dbo.stock_transfer_items (
   quantity    INT           NOT NULL,
   unit        NVARCHAR(20)  NOT NULL,
   import_price INT          NULL,
+  expiry_date DATE          NULL,
   CONSTRAINT FK_transfer_items_transfer FOREIGN KEY (transfer_id)
     REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
   CONSTRAINT CK_transfer_items_qty CHECK (quantity > 0),
@@ -167,6 +173,28 @@ CREATE TABLE dbo.stock_transfer_items (
 );
 GO
 CREATE INDEX idx_transfer_items_transfer ON dbo.stock_transfer_items(transfer_id);
+GO
+
+-- ---------------------------------------------------------------------
+--  Tá»“n theo lÃ´: giÃºp trÃ¹ng SKU váº«n theo dÃµi Ä‘Æ°á»£c háº¡n dÃ¹ng riÃªng
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.inventory_lots (
+  id                  NVARCHAR(40) NOT NULL CONSTRAINT PK_inventory_lots PRIMARY KEY,
+  branch_id           NVARCHAR(20) NOT NULL,
+  sku                 NVARCHAR(20) NOT NULL,
+  source_transfer_id  NVARCHAR(20) NULL,
+  received_quantity   INT NOT NULL,
+  remaining_quantity  INT NOT NULL,
+  expiry_date         DATE NULL,
+  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_inventory_lots_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_inventory_lots_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+  CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
+  CONSTRAINT CK_inventory_lots_received CHECK (received_quantity > 0),
+  CONSTRAINT CK_inventory_lots_remaining CHECK (remaining_quantity >= 0 AND remaining_quantity <= received_quantity)
+);
+GO
+CREATE INDEX idx_inventory_lots_expiry ON dbo.inventory_lots(branch_id, sku, expiry_date, remaining_quantity);
 GO
 
 CREATE TABLE dbo.stock_transfer_shortage_lines (
@@ -182,6 +210,26 @@ CREATE TABLE dbo.stock_transfer_shortage_lines (
     REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
   CONSTRAINT CK_shortage_missing CHECK (missing_quantity >= 0)
 );
+GO
+
+-- ---------------------------------------------------------------------
+--  Nháp phiếu nhập hàng (lưu theo tài khoản, còn sau khi đăng xuất)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.purchase_drafts (
+  id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
+  code              NVARCHAR(30)  NOT NULL,
+  branch_id         NVARCHAR(20)  NOT NULL,
+  created_by_user_id NVARCHAR(20) NOT NULL,
+  created_by_name   NVARCHAR(100) NOT NULL,
+  payload           NVARCHAR(MAX) NOT NULL,
+  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
+    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_purchase_drafts_owner
+  ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
 GO
 
 -- ---------------------------------------------------------------------
@@ -288,6 +336,87 @@ GO
 CREATE UNIQUE INDEX ux_notifications_recipient_idempotency
   ON dbo.notifications(recipient_user_id, idempotency_key)
   WHERE idempotency_key IS NOT NULL;
+GO
+
+-- ---------------------------------------------------------------------
+--  Phiếu dọn dẹp thông báo cũ (gửi mỗi tuần, chờ từ chối 7 ngày)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.cleanup_requests (
+  id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_cleanup_requests PRIMARY KEY,
+  recipient_user_id   NVARCHAR(20)  NOT NULL,
+  notification_code   NVARCHAR(30)  NOT NULL,
+  item_count          INT           NOT NULL,
+  status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_cleanup_status DEFAULT N'PENDING',
+  created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_cleanup_created DEFAULT SYSDATETIME(),
+  expires_at          DATETIME2(0)  NOT NULL,
+  resolved_at         DATETIME2(0)  NULL,
+  CONSTRAINT FK_cleanup_requests_recipient FOREIGN KEY (recipient_user_id)
+    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
+  CONSTRAINT CK_cleanup_status CHECK (
+    status IN (N'PENDING', N'DECLINED', N'COMPLETED')
+  )
+);
+GO
+CREATE INDEX idx_cleanup_requests_recipient_created
+  ON dbo.cleanup_requests(recipient_user_id, created_at DESC);
+GO
+CREATE INDEX idx_cleanup_requests_due
+  ON dbo.cleanup_requests(status, expires_at);
+GO
+
+CREATE TABLE dbo.cleanup_request_items (
+  request_id        NVARCHAR(40) NOT NULL,
+  notification_id   NVARCHAR(40) NOT NULL,
+  CONSTRAINT PK_cleanup_request_items PRIMARY KEY (request_id, notification_id),
+  CONSTRAINT FK_cleanup_item_request FOREIGN KEY (request_id)
+    REFERENCES dbo.cleanup_requests(id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_cleanup_request_items_notification
+  ON dbo.cleanup_request_items(notification_id);
+GO
+
+-- ---------------------------------------------------------------------
+--  Phiáº¿u hÃ ng háº¿t háº¡n + áº£nh minh chá»©ng (Base64 trong NVARCHAR(MAX))
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.expired_disposals (
+  id                  NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
+  code                NVARCHAR(40) NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
+  branch_id           NVARCHAR(20) NOT NULL,
+  lot_id              NVARCHAR(40) NOT NULL,
+  sku                 NVARCHAR(20) NOT NULL,
+  product_name        NVARCHAR(200) NOT NULL,
+  quantity            INT NOT NULL,
+  unit                NVARCHAR(20) NOT NULL,
+  expiry_date         DATE NOT NULL,
+  reason              NVARCHAR(30) NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
+  note                NVARCHAR(500) NULL,
+  created_by_user_id  NVARCHAR(20) NOT NULL,
+  created_by_name     NVARCHAR(100) NOT NULL,
+  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_expired_disposals_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
+  CONSTRAINT FK_expired_disposals_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+  CONSTRAINT FK_expired_disposals_account FOREIGN KEY (created_by_user_id) REFERENCES dbo.accounts(user_id),
+  CONSTRAINT CK_expired_disposals_quantity CHECK (quantity > 0),
+  CONSTRAINT CK_expired_disposals_reason CHECK (reason = N'EXPIRED')
+);
+GO
+CREATE INDEX idx_expired_disposals_branch_created ON dbo.expired_disposals(branch_id, created_at DESC, id DESC);
+GO
+
+CREATE TABLE dbo.expired_disposal_evidence (
+  id            NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposal_evidence PRIMARY KEY,
+  disposal_id   NVARCHAR(40) NOT NULL,
+  file_name     NVARCHAR(200) NOT NULL,
+  mime_type     NVARCHAR(50) NOT NULL,
+  data_base64   NVARCHAR(MAX) NOT NULL,
+  created_at    DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
+    REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
 GO
 
 -- ---------------------------------------------------------------------

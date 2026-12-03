@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../../constants/Colors';
 import { useApp } from '../../../context/AppContext';
@@ -43,17 +44,53 @@ const FILTER_OPTIONS: { key: StockFilter; label: string }[] = [
 const PAGE_SIZE = 8;
 
 export default function InventoryScreen() {
+  const { tab: requestedTab } = useLocalSearchParams<{ tab?: string }>();
   const { currentBranch, allBranches, switchBranch, transfers, updateTransferStatus, inventory, refreshAll, can } =
     useApp();
+  const canViewPrice = can('pricing');
   const branchNameOf = useCallback((branchId?: string) =>
     allBranches.find((branch) => branch.id === branchId)?.name ?? 'Không xác định', [allBranches]);
-  const [tab, setTab] = useState<InventoryTab>('STOCK');
+  const [tabSelection, setTabSelection] = useState<{
+    requestedTab?: string;
+    tab: InventoryTab;
+  } | null>(null);
+  const tab =
+    tabSelection && tabSelection.requestedTab === requestedTab
+      ? tabSelection.tab
+      : requestedTab === 'transfers'
+        ? 'TRANSFERS'
+        : 'STOCK';
+  const selectTab = (nextTab: InventoryTab) =>
+    setTabSelection({ requestedTab, tab: nextTab });
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<StockFilter>('ALL');
   const [page, setPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   /** Phiếu đang mở form báo thiếu */
   const [shortageTarget, setShortageTarget] = useState<StockTransferNote | null>(null);
+  const [dragItem, setDragItem] = useState<(typeof inventory)[number] | null>(null);
+  const [dropZone, setDropZone] = useState<{ top: number; bottom: number } | null>(null);
+  const [isOverDropZone, setIsOverDropZone] = useState(false);
+  const dropZoneRef = React.useRef<React.ElementRef<typeof View>>(null);
+
+  React.useEffect(() => {
+    if (!dragItem) return;
+    const frame = requestAnimationFrame(() => {
+      dropZoneRef.current?.measureInWindow((_x, y, _width, height) =>
+        setDropZone({ top: y, bottom: y + height })
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dragItem]);
+
+  const finishProductDrag = (item: (typeof inventory)[number], absoluteY: number) => {
+    if (dropZone && absoluteY >= dropZone.top && absoluteY <= dropZone.bottom) {
+      router.push({ pathname: '/cancel-expired-product', params: { sku: item.sku, branchId: item.branchId } });
+    }
+    setDragItem(null);
+    setDropZone(null);
+    setIsOverDropZone(false);
+  };
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -93,9 +130,11 @@ export default function InventoryScreen() {
   const pageItems = filteredItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const summary = useMemo(() => {
-    const value = branchItems.reduce((sum, item) => sum + item.currentStock * item.price, 0);
+    const value = canViewPrice
+      ? branchItems.reduce((sum, item) => sum + item.currentStock * (item.price ?? 0), 0)
+      : 0;
     return { total: branchItems.length, low: levelCounts.LOW, out: levelCounts.OUT, value };
-  }, [branchItems, levelCounts]);
+  }, [branchItems, canViewPrice, levelCounts]);
 
   const branchTransfers = useMemo(
     () =>
@@ -141,7 +180,7 @@ export default function InventoryScreen() {
         }
       />
 
-      <SegmentedTabs options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
+      <SegmentedTabs options={TAB_OPTIONS} selected={tab} onSelect={selectTab} />
 
       <ScrollView
         style={styles.container}
@@ -164,6 +203,7 @@ export default function InventoryScreen() {
               lowStockCount={summary.low}
               outOfStockCount={summary.out}
               stockValue={summary.value}
+              showStockValue={canViewPrice}
             />
 
             <View style={styles.searchBox}>
@@ -209,7 +249,15 @@ export default function InventoryScreen() {
                 description="Thử bộ lọc khác hoặc chuyển sang chi nhánh khác."
               />
             ) : (
-              pageItems.map((item) => <InventoryRow key={item.id} item={item} />)
+              pageItems.map((item) => (
+                <InventoryRow
+                  key={item.id}
+                  item={item}
+                  onDragStart={(selected) => setDragItem(selected)}
+                  onDragMove={(absoluteY) => setIsOverDropZone(!!dropZone && absoluteY >= dropZone.top && absoluteY <= dropZone.bottom)}
+                  onDragEnd={finishProductDrag}
+                />
+              ))
             )}
           </>
         ) : branchTransfers.length === 0 ? (
@@ -233,6 +281,15 @@ export default function InventoryScreen() {
                 onReportShortage={canRespond ? () => setShortageTarget(note) : undefined}
                 onCancel={
                   canRespond ? () => handleTransferAction(note.id, 'CANCELLED') : undefined
+                }
+                onEdit={
+                  can('import') && note.type === 'IMPORT' && note.status === 'RECEIVED'
+                    ? () =>
+                        router.push({
+                          pathname: '/purchase-receipt',
+                          params: { editId: note.id },
+                        })
+                    : undefined
                 }
               />
             );
@@ -268,6 +325,17 @@ export default function InventoryScreen() {
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
         />
+      )}
+      {dragItem && tab === 'STOCK' && (
+        <View
+          ref={dropZoneRef}
+          collapsable={false}
+          style={[styles.expiredDropZone, isOverDropZone && styles.expiredDropZoneActive]}
+          pointerEvents="none"
+        >
+          <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+          <Text style={styles.expiredDropText}>Thả vào đây để hủy hàng hết hạn</Text>
+        </View>
       )}
     </SafeAreaView>
   );
@@ -338,5 +406,28 @@ const styles = StyleSheet.create({
   },
   bottomSpacer: {
     height: 12,
+  },
+  expiredDropZone: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: 78,
+    minHeight: 58,
+    borderRadius: 14,
+    backgroundColor: '#B8322A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 9,
+    elevation: 8,
+  },
+  expiredDropZoneActive: {
+    backgroundColor: '#8F211B',
+    transform: [{ scale: 1.03 }],
+  },
+  expiredDropText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

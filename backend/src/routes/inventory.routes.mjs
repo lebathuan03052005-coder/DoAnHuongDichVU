@@ -1,5 +1,8 @@
 import { readJsonBody } from '../http/respond.mjs';
 import * as inventoryService from '../services/inventory.service.mjs';
+import * as expiredDisposalsService from '../services/expiredDisposals.service.mjs';
+
+const MAX_DISPOSAL_BODY_BYTES = 75 * 1024 * 1024;
 
 export const registerInventoryRoutes = (router) => {
   router.get(
@@ -8,18 +11,50 @@ export const registerInventoryRoutes = (router) => {
     { permission: 'inventory' }
   );
 
-  // Chỉ Admin hệ thống được đổi giá bán — service kiểm tra lại (isSystemAdmin),
-  // quyền `pricing` nay là "xem giá" chứ không cho phép sửa giá.
+  router.get(
+    '/api/inventory/expiry-lots',
+    ({ db, auth, query }) => expiredDisposalsService.expiryLots(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  router.post(
+    '/api/inventory/expired-disposals',
+    async ({ db, auth, req }) =>
+      expiredDisposalsService.create(db, auth, await readJsonBody(req, MAX_DISPOSAL_BODY_BYTES)),
+    { permission: 'inventory' }
+  );
+
+  router.get(
+    '/api/inventory/expired-disposals',
+    ({ db, auth, query }) => expiredDisposalsService.list(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  router.get(
+    '/api/inventory/expired-disposals/:id/evidence',
+    ({ db, auth, params }) => expiredDisposalsService.evidence(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // Chỉ Quản lý được Admin cấp quyền hoặc Admin mới xem/chỉnh giá bán.
   router.patch(
     '/api/products/:sku/price',
     async ({ db, auth, params, req }) =>
       inventoryService.setPrice(db, auth, params.sku, await readJsonBody(req)),
-    { permission: null }
+    { permission: 'pricing' }
   );
 
   router.post(
     '/api/purchase-receipts',
     async ({ db, auth, req }) => inventoryService.purchaseReceipt(db, auth, await readJsonBody(req)),
+    { permission: 'import' }
+  );
+
+  // Sửa phiếu nhập đã lưu (nhập sai số lượng/giá) — tồn kho điều chỉnh theo chênh lệch.
+  router.patch(
+    '/api/purchase-receipts/:id',
+    async ({ db, auth, params, req }) =>
+      inventoryService.updatePurchaseReceipt(db, auth, params.id, await readJsonBody(req)),
     { permission: 'import' }
   );
 };

@@ -1,19 +1,33 @@
 /** Service tồn kho: danh sách, đổi giá bán, lập phiếu nhập từ nhà cung cấp. */
 import { withTransaction } from '../db/connection.mjs';
-import { effectiveBranchId, assertCanWrite, isSystemAdmin } from '../middleware/auth.mjs';
-import { AppError, badRequest, notFound } from '../utils/errors.mjs';
+import {
+  assertCanWrite,
+  effectiveBranchId,
+  hasPermission,
+} from '../middleware/auth.mjs';
+import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import {
   addStock,
   createInventoryRow,
+  findInventoryById,
   findProduct,
   insertProduct,
   listBranches,
   listInventory,
+  subtractStock,
   updateProductCostPrice,
   updateProductPrice,
 } from '../repositories/catalog.repository.mjs';
-import { insertTransfer, transferCodeExists } from '../repositories/transfers.repository.mjs';
+import {
+  getTransfer,
+  insertTransfer,
+  replaceTransferItems,
+  transferCodeExists,
+  updateTransfer,
+} from '../repositories/transfers.repository.mjs';
+import { deleteDraftsByCode } from '../repositories/purchaseDrafts.repository.mjs';
 import { newId } from '../utils/ids.mjs';
+import { addInventoryLot, adjustReceiptLot } from '../repositories/expiredDisposals.repository.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const asInt = (value) => {
@@ -21,17 +35,21 @@ const asInt = (value) => {
   return Number.isFinite(number) ? Math.floor(number) : Number.NaN;
 };
 
-export const list = async (db, auth, query) => ({
-  data: await listInventory(db, effectiveBranchId(auth, query.branchId)),
-});
+export const list = async (db, auth, query) => {
+  const data = await listInventory(db, effectiveBranchId(auth, query.branchId));
+  if (await hasPermission(db, auth, 'pricing')) return { data };
+  return {
+    data: data.map(({ price, lastImportPrice, ...item }) => item),
+  };
+};
 
 /**
  * Đổi giá bán ở danh mục sản phẩm — mọi chi nhánh dùng chung giá này.
- * Chỉ chủ cửa hàng (Admin hệ thống) được điều chỉnh giá bán.
+ * Admin and explicitly authorized Managers can update the shared catalog price.
  */
 export const setPrice = async (db, auth, sku, body) => {
-  if (!isSystemAdmin(auth)) {
-    throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được điều chỉnh giá bán.');
+  if (!(await hasPermission(db, auth, 'pricing'))) {
+    throw new AppError(403, 'FORBIDDEN', 'Chỉ Quản lý được Admin cấp quyền hoặc Admin mới được chỉnh giá.');
   }
   effectiveBranchId(auth, null);
   const price = Number(body.price);
@@ -75,6 +93,9 @@ export const purchaseReceipt = async (db, auth, body) =>
 
     const branches = await listBranches(tx);
     const rawProducts = Array.isArray(body.newProducts) ? body.newProducts : [];
+    if (rawProducts.length > 0 && !(await hasPermission(tx, auth, 'pricing'))) {
+      throw forbidden('Cần quyền chỉnh giá để tạo sản phẩm mới có giá bán.');
+    }
 
     const newProducts = [];
     for (const [index, raw] of rawProducts.entries()) {
@@ -144,6 +165,21 @@ export const purchaseReceipt = async (db, auth, body) =>
           [`lines.${index}.importPrice`]: 'Phải > 0',
         });
       }
+      const expiryDate = asText(raw?.expiryDate) || null;
+      if (expiryDate) {
+        const parsedExpiry = new Date(`${expiryDate}T00:00:00Z`);
+        const today = new Date().toISOString().slice(0, 10);
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) ||
+          Number.isNaN(parsedExpiry.getTime()) ||
+          parsedExpiry.toISOString().slice(0, 10) !== expiryDate ||
+          expiryDate < today
+        ) {
+          throw badRequest('Ngày hết hạn phải là ngày hợp lệ từ hôm nay trở đi.', {
+            [`lines.${index}.expiryDate`]: 'Nhập ngày YYYY-MM-DD hợp lệ',
+          });
+        }
+      }
       const lineBranchId = asText(raw?.branchId);
       if (lineBranchId && lineBranchId !== branchId) {
         throw badRequest('Chi nhánh của dòng hàng khác chi nhánh phiếu.', {
@@ -154,6 +190,7 @@ export const purchaseReceipt = async (db, auth, body) =>
         sku,
         quantity,
         importPrice: Math.round(rawImportPrice),
+        expiryDate,
       });
     }
 
@@ -182,6 +219,7 @@ export const purchaseReceipt = async (db, auth, body) =>
         quantity: line.quantity,
         unit: row.unit,
         importPrice: line.importPrice,
+        expiryDate: line.expiryDate,
       });
     }
 
@@ -203,12 +241,183 @@ export const purchaseReceipt = async (db, auth, body) =>
       shortageItems: [],
     });
 
+    for (const line of lines) {
+      await addInventoryLot(tx, {
+        branchId,
+        sku: line.sku,
+        sourceTransferId: note.id,
+        quantity: line.quantity,
+        expiryDate: line.expiryDate,
+      });
+    }
+
+    // Phiếu đã lưu xong (hoàn tất) → bỏ nháp cùng mã của tài khoản này.
+    await deleteDraftsByCode(tx, auth.id, code);
+
     console.log(
       `   ↳ phiếu nhập ${code}: ${items.map((item) => `${item.itemName} +${item.quantity}`).join(', ')}`
     );
 
+    const receiptNote = (await hasPermission(tx, auth, 'pricing'))
+      ? note
+      : { ...note, items: note.items.map(({ importPrice, ...item }) => item) };
     return {
-      data: { receiptId: newId('pr'), code, note },
+      data: { receiptId: newId('pr'), code, note: receiptNote },
       message: `Đã lưu phiếu nhập ${code} và cập nhật tồn kho`,
+    };
+  });
+
+/**
+ * Sửa phiếu nhập đã lưu (nhập sai số lượng/giá): giữ nguyên danh sách mặt
+ * hàng, cập nhật số lượng + giá nhập, rồi điều chỉnh tồn kho theo *chênh lệch*
+ * so với lần lưu trước để tồn kho luôn khớp lần cập nhật cuối.
+ */
+export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
+  withTransaction(async (tx) => {
+    const note = await getTransfer(tx, asText(receiptId));
+    if (!note) throw notFound('Không tìm thấy phiếu nhập.');
+    if (note.type !== 'IMPORT') {
+      throw badRequest('Chỉ sửa được phiếu nhập kho; phiếu chuyển kho chỉ huỷ được.');
+    }
+    if (note.status !== 'RECEIVED') {
+      throw new AppError(
+        409,
+        'RECEIPT_NOT_EDITABLE',
+        'Chỉ sửa được phiếu nhập đã nhận hàng.'
+      );
+    }
+    await assertCanWrite(tx, auth, note.toBranchId);
+
+    const rawLines = Array.isArray(body.lines) ? body.lines : [];
+    if (rawLines.length === 0) {
+      throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', {
+        lines: 'Không được rỗng',
+      });
+    }
+    if (rawLines.length !== note.items.length) {
+      throw badRequest(
+        'Sửa phiếu chỉ đổi số lượng/giá của mặt hàng đã có, không thêm hoặc bớt dòng.',
+        { lines: `Cần đúng ${note.items.length} dòng` }
+      );
+    }
+
+    const changes = [];
+    for (const [index, raw] of rawLines.entries()) {
+      const itemId = asText(raw?.itemId);
+      const previous = note.items.find((line) => line.itemId === itemId);
+      if (!previous) {
+        throw new AppError(
+          400,
+          'INVALID_ITEM',
+          `Mặt hàng ở dòng ${index + 1} không thuộc phiếu này.`,
+          { [`lines.${index}.itemId`]: 'Không thuộc phiếu' }
+        );
+      }
+      if (changes.some((change) => change.itemId === itemId)) {
+        throw badRequest('Mỗi mặt hàng chỉ được xuất hiện một lần trong phiếu.', {
+          [`lines.${index}.itemId`]: 'Bị trùng',
+        });
+      }
+
+      const quantity = asInt(raw?.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw badRequest('Số lượng nhập phải lớn hơn 0.', {
+          [`lines.${index}.quantity`]: 'Phải > 0',
+        });
+      }
+
+      const row = await findInventoryById(tx, note.toBranchId, itemId);
+      if (!row) {
+        throw new AppError(
+          400,
+          'INVALID_ITEM',
+          `Mặt hàng ở dòng ${index + 1} không còn trong kho chi nhánh này.`
+        );
+      }
+
+      // Không gửi giá nhập (tài khoản không có quyền giá) → giữ giá đã lưu trước đó.
+      let importPrice = previous.importPrice;
+      if (raw?.importPrice !== undefined && raw?.importPrice !== null) {
+        const price = Number(raw.importPrice);
+        if (!Number.isFinite(price) || price < 1) {
+          throw badRequest('Giá nhập phải lớn hơn 0.', {
+            [`lines.${index}.importPrice`]: 'Phải > 0',
+          });
+        }
+        importPrice = Math.round(price);
+      }
+
+      changes.push({
+        itemId,
+        itemName: previous.itemName || row.name,
+        unit: previous.unit || row.unit,
+        sku: row.sku,
+        name: row.name,
+        oldQuantity: previous.quantity,
+        quantity,
+        importPrice,
+        expiryDate: previous.expiryDate ?? null,
+      });
+    }
+
+    for (const change of changes) {
+      const delta = change.quantity - change.oldQuantity;
+      if (delta > 0) {
+        await addStock(tx, {
+          branchId: note.toBranchId,
+          sku: change.sku,
+          quantity: delta,
+        });
+      } else if (delta < 0) {
+        const result = await subtractStock(tx, change.itemId, -delta);
+        if (result.changes !== 1) {
+          throw new AppError(
+            409,
+            'INSUFFICIENT_STOCK',
+            `"${change.name}" không đủ tồn kho để giảm ${-delta} ${change.unit}.`
+          );
+        }
+      }
+      const lotChange = await adjustReceiptLot(tx, {
+        branchId: note.toBranchId,
+        sku: change.sku,
+        sourceTransferId: note.id,
+        delta,
+        expiryDate: change.expiryDate,
+      });
+      if (lotChange.changes !== 1) {
+        throw new AppError(409, 'RECEIPT_LOT_STOCK_CHANGED', `Không thể điều chỉnh lô tồn của "${change.name}" vì số lượng đã được sử dụng hoặc chuyển đi.`);
+      }
+      if (change.importPrice !== undefined && change.importPrice !== null) {
+        await updateProductCostPrice(tx, change.sku, change.importPrice);
+      }
+    }
+
+    await replaceTransferItems(tx, note.id, changes);
+
+    const receiverName =
+      asText(body.receiverName) || note.receiverName || note.createdByName;
+    await updateTransfer(tx, note.id, {
+      receiverName,
+      handledByName: receiverName,
+      note: asText(body.note) || null,
+    });
+
+    const updated = await getTransfer(tx, note.id);
+    const data = (await hasPermission(tx, auth, 'pricing'))
+      ? updated
+      : {
+          ...updated,
+          items: updated.items.map(({ importPrice, ...item }) => item),
+        };
+
+    console.log(
+      `   ↳ sửa phiếu nhập ${note.code}: ${changes
+        .map((change) => `${change.sku} ${change.oldQuantity}→${change.quantity}`)
+        .join(', ')}`
+    );
+    return {
+      data,
+      message: `Đã cập nhật phiếu nhập ${note.code} và điều chỉnh tồn kho`,
     };
   });

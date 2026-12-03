@@ -1,7 +1,7 @@
 /**
  * Xác thực Bearer token (HMAC-SHA256, 12 giờ) và phân quyền theo chi nhánh:
  * ADMIN (chủ hệ thống, không gắn hồ sơ) xem mọi chi nhánh; MANAGER và STAFF
- * (tài khoản nhân viên) chỉ xem/ghi trong chi nhánh của mình.
+ * (tài khoản nhân viên) chỉ xem/ghi trong các chi nhánh được phân công.
  */
 import crypto from 'node:crypto';
 import { config } from '../config.mjs';
@@ -52,7 +52,7 @@ const verifyToken = (token) => {
   }
 };
 
-/** Trả về `{ id, name, email, role, branchId, staffId }` hoặc ném 401. */
+/** Trả về danh tính và các chi nhánh được phân công, hoặc ném 401. */
 export const authenticate = async (db, req) => {
   const header = req.headers.authorization ?? '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -90,25 +90,34 @@ export const authenticate = async (db, req) => {
 export const isSystemAdmin = (auth) => auth.role === 'ADMIN' && !auth.staffId;
 
 /** Chặn request khi nhân viên không bật quyền ghi trên route đang gọi. */
+export const hasPermission = async (db, auth, permission) => {
+  if (isSystemAdmin(auth)) return true;
+  if (
+    (permission === 'staff' || permission === 'pricing') &&
+    auth.staffRole !== 'Quản lý'
+  ) {
+    return false;
+  }
+  if (!auth.staffId) return false;
+  const row = await db.get(
+    'SELECT enabled FROM staff_permissions WHERE staff_id = ? AND permission = ?',
+    auth.staffId,
+    permission
+  );
+  return !!row?.enabled;
+};
+
 export const assertRequestPermission = async (db, auth, route) => {
   if (isSystemAdmin(auth)) return;
   const permission = route?.permission;
   if (!permission) return;
   if (permission === 'revenue' && auth.staffRole === 'Quản lý') return;
   if (!auth.staffId) throw forbidden('Tài khoản chưa được gán quyền nhân viên.');
-  const row = await db.get(
-    'SELECT enabled FROM staff_permissions WHERE staff_id = ? AND permission = ?',
-    auth.staffId,
-    permission
-  );
-  if (!row?.enabled) throw forbidden('Tài khoản không có quyền thực hiện chức năng này.');
+  if (await hasPermission(db, auth, permission)) return;
+  throw forbidden('Tài khoản không có quyền thực hiện chức năng này.');
 };
 
-/**
- * Chi nhánh hiệu lực của request đọc:
- * - Tài khoản gắn nhân viên: luôn chi nhánh của mình (xin chi nhánh khác → 403)
- * - Quản trị hệ thống: `null` = tất cả, hoặc đúng chi nhánh được yêu cầu
- */
+/** Chi nhánh hiệu lực của request đọc: được phân công cho nhân viên, mọi chi nhánh cho Admin. */
 export const effectiveBranchId = (auth, requested) => {
   if (!isSystemAdmin(auth)) {
     const assigned = auth.branchIds?.length ? auth.branchIds : auth.branchId ? [auth.branchId] : [];
@@ -121,6 +130,16 @@ export const effectiveBranchId = (auth, requested) => {
   }
   if (!requested || requested === 'ALL') return null;
   return requested;
+};
+
+export const canAccessBranch = (auth, branchId) => {
+  if (isSystemAdmin(auth)) return true;
+  const assigned = auth.branchIds?.length
+    ? auth.branchIds
+    : auth.branchId
+      ? [auth.branchId]
+      : [];
+  return assigned.includes(branchId);
 };
 
 /** Revenue reports are limited to assigned branches unless the user is system Admin. */
@@ -136,8 +155,7 @@ export const effectiveRevenueBranchId = async (db, auth, requested) => {
 export const assertCanWrite = async (db, auth, branchId) => {
   const branch = branchId ? await findBranch(db, branchId) : null;
   if (!branch) throw forbidden('Chi nhánh không tồn tại hoặc bạn không có quyền.');
-  const assigned = auth.branchIds?.length ? auth.branchIds : [auth.branchId];
-  if (!isSystemAdmin(auth) && !assigned.includes(branchId)) {
+  if (!canAccessBranch(auth, branchId)) {
     throw forbidden('Bạn chỉ thao tác được trên chi nhánh của mình.');
   }
   return branch;

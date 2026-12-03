@@ -1,14 +1,16 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppProvider } from '../context/AppContext';
 import { ToastProvider } from '../context/ToastContext';
 
 export default function RootLayout() {
   return (
-    <SafeAreaProvider>
-      <ToastProvider>
-        <AppProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ToastProvider>
+          <AppProvider>
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -30,6 +32,10 @@ export default function RootLayout() {
               options={{ headerShown: false, presentation: 'modal' }}
             />
             <Stack.Screen name="purchase-receipt" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="cancel-expired-product"
+              options={{ headerShown: false, presentation: 'modal' }}
+            />
             <Stack.Screen name="staff-detail" options={{ headerShown: false }} />
             <Stack.Screen name="notifications" options={{ headerShown: false }} />
             <Stack.Screen
@@ -37,8 +43,9 @@ export default function RootLayout() {
               options={{ headerShown: false, presentation: 'modal' }}
             />
           </Stack>
-        </AppProvider>
-      </ToastProvider>
-    </SafeAreaProvider>
+          </AppProvider>
+        </ToastProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

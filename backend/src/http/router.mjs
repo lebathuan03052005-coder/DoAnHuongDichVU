@@ -66,6 +66,7 @@ export const createRouter = () => {
     get: (pattern, handler, options) => add('GET', pattern, handler, options),
     post: (pattern, handler, options) => add('POST', pattern, handler, options),
     patch: (pattern, handler, options) => add('PATCH', pattern, handler, options),
+    put: (pattern, handler, options) => add('PUT', pattern, handler, options),
     delete: (pattern, handler, options) => add('DELETE', pattern, handler, options),
     match,
     list: () => routes.map((route) => `${route.method} /${route.segments.join('/')}`),

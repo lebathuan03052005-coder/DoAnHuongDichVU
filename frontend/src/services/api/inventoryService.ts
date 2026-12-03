@@ -21,6 +21,7 @@ export interface PurchaseReceiptLineInput {
   branchId: string;
   quantity: number;
   importPrice: number;
+  expiryDate?: string;
   supplier: string;
 }
 
@@ -34,6 +35,13 @@ export interface SubmitPurchaseInput {
 }
 
 export type CreateTransferInput = Omit<StockTransferNote, 'id' | 'createdAt'>;
+
+/** Sửa phiếu nhập đã lưu: chỉ đổi số lượng/giá của đúng các mặt hàng đã có. */
+export interface UpdatePurchaseReceiptInput {
+  receiverName?: string;
+  note?: string;
+  lines: { itemId: string; quantity: number; importPrice?: number }[];
+}
 
 export const inventoryService = {
   async getInventory(branchId?: string): Promise<InventoryItem[]> {
@@ -65,20 +73,38 @@ export const inventoryService = {
     return { message };
   },
 
-  async submitPurchase(input: SubmitPurchaseInput): Promise<{ message?: string }> {
+  async submitPurchase(
+    input: SubmitPurchaseInput
+  ): Promise<{ note?: StockTransferNote; message?: string }> {
     if (USE_MOCK) {
       return { message: `Đã lưu phiếu nhập ${input.code} và cập nhật tồn kho` };
     }
 
-    const { message } = await requestJson<unknown>(
+    const { data, message } = await requestJson<{
+      receiptId?: string;
+      code: string;
+      note: StockTransferNote;
+    }>(SERVICE_URLS.INVENTORY, '/api/purchase-receipts', {
+      method: 'POST',
+      body: input,
+    });
+    return { note: data?.note, message };
+  },
+
+  async updatePurchaseReceipt(
+    noteId: string,
+    input: UpdatePurchaseReceiptInput
+  ): Promise<{ note?: StockTransferNote; message?: string }> {
+    if (USE_MOCK) {
+      return { message: 'Đã cập nhật phiếu nhập và điều chỉnh tồn kho' };
+    }
+
+    const { data, message } = await requestJson<StockTransferNote>(
       SERVICE_URLS.INVENTORY,
-      '/api/purchase-receipts',
-      {
-        method: 'POST',
-        body: input,
-      }
+      `/api/purchase-receipts/${encodeURIComponent(noteId)}`,
+      { method: 'PATCH', body: input }
     );
-    return { message };
+    return { note: data, message };
   },
 
   async getTransfers(branchId?: string): Promise<StockTransferNote[]> {

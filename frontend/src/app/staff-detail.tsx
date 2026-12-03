@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -17,11 +17,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
 import { useApp } from '../context/AppContext';
+import { orderService } from '../services/api';
+import { Order } from '../types';
 import {
   countPermissions,
   STAFF_PERMISSIONS,
   STAFF_ROLE_PRESETS,
   roleKeyOf,
+  staffRoleDisplayLabel,
 } from '../constants/staffPermissions';
 import { EmptyState } from '../components/common/EmptyState';
 import { FormField } from '../components/staff/FormField';
@@ -45,11 +48,10 @@ export default function StaffDetailScreen() {
     findStaff,
     allBranches,
     isAdmin,
-    orders,
+    can,
     updateStaff,
     lockStaff,
     unlockStaff,
-    resetStaffPassword,
     removeStaff,
   } = useApp();
 
@@ -64,11 +66,33 @@ export default function StaffDetailScreen() {
   const [lockReason, setLockReason] = useState('');
   const [deleteVisible, setDeleteVisible] = useState(false);
   const [confirmName, setConfirmName] = useState('');
-  const [resetSent, setResetSent] = useState(false);
 
+  /**
+   * Đơn của riêng nhân viên này — tải từ API để số liệu không phụ thuộc danh sách gần nhất.
+   * Lưu kèm staffId để không phải xoá state đồng bộ trong effect khi đổi nhân viên.
+   */
+  const staffId = staff?.id;
+  const [staffOrdersState, setStaffOrdersState] = useState<{ staffId: string; list: Order[] } | null>(
+    null
+  );
+  useEffect(() => {
+    if (!staffId) return;
+    let active = true;
+    orderService
+      .getOrders({ cashierId: staffId, page: 1, limit: 500 })
+      .then((list) => {
+        if (active) setStaffOrdersState({ staffId, list });
+      })
+      .catch(() => {
+        if (active) setStaffOrdersState({ staffId, list: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [staffId]);
   const staffOrders = useMemo(
-    () => (staff ? orders.filter((order) => order.cashierId === staff.id) : []),
-    [orders, staff]
+    () => (staffOrdersState && staffOrdersState.staffId === staffId ? staffOrdersState.list : []),
+    [staffOrdersState, staffId]
   );
 
   const stats = useMemo(() => {
@@ -112,11 +136,7 @@ export default function StaffDetailScreen() {
     )
     .map((branch) => branch.name);
   const permissions = staff.permissions ?? STAFF_ROLE_PRESETS[roleKeyOf(staff.role)];
-  const roleLabel = staff.role === 'Quản lý'
-    ? 'Quản lý'
-    : staff.role.trim().toLowerCase() === 'admin'
-      ? 'Admin'
-      : 'Nhân viên';
+  const roleLabel = staffRoleDisplayLabel(staff.role);
   const enabledPermissions = STAFF_PERMISSIONS.filter((item) => permissions[item.key]);
   const permissionCount = countPermissions(permissions);
 
@@ -179,6 +199,8 @@ export default function StaffDetailScreen() {
   };
 
   const canDelete = confirmName.trim() === staff.name;
+  const canManageStaff = can('staff');
+  const canManagePermissions = isAdmin;
 
   const openPhone = async () => {
     const phoneNumber = staff.phone?.trim();
@@ -214,14 +236,18 @@ export default function StaffDetailScreen() {
 
         <View style={styles.topBarText}>
           <Text style={styles.topBarTitle}>Hồ sơ nhân viên</Text>
-          <Text style={styles.topBarSubtitle}>
+          <Text style={styles.topBarSubtitle} numberOfLines={1}>
             {staff.code} · {branchName}
           </Text>
         </View>
 
-        <TouchableOpacity style={styles.iconBtn} hitSlop={8} activeOpacity={0.7} onPress={openEdit}>
-          <Ionicons name="create-outline" size={20} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        {canManageStaff ? (
+          <TouchableOpacity style={styles.iconBtn} hitSlop={8} activeOpacity={0.7} onPress={openEdit}>
+            <Ionicons name="create-outline" size={20} color={Colors.textPrimary} />
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.iconBtn} />
+        )}
       </View>
 
       <ScrollView
@@ -293,9 +319,11 @@ export default function StaffDetailScreen() {
         {/* Thông tin cá nhân */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
-          <TouchableOpacity activeOpacity={0.7} onPress={openEdit}>
-            <Text style={styles.sectionLink}>Sửa</Text>
-          </TouchableOpacity>
+          {canManageStaff && (
+            <TouchableOpacity activeOpacity={0.7} onPress={openEdit}>
+              <Text style={styles.sectionLink}>Sửa</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         <View style={styles.card}>
@@ -354,65 +382,51 @@ export default function StaffDetailScreen() {
             {permissionCount}/{STAFF_PERMISSIONS.length} quyền đang bật · vai trò {roleLabel}
           </Text>
 
-          <TouchableOpacity
-            style={styles.outlineBtn}
-            activeOpacity={0.85}
-            onPress={() => router.push(`/staff-permissions?id=${staff.id}` as any)}
-          >
-            <Ionicons name="shield-checkmark-outline" size={16} color={Colors.primary} />
-            <Text style={styles.outlineBtnText}>Chỉnh sửa quyền</Text>
-          </TouchableOpacity>
+          {canManagePermissions && (
+            <TouchableOpacity
+              style={styles.outlineBtn}
+              activeOpacity={0.85}
+              onPress={() => router.push(`/staff-permissions?id=${staff.id}` as any)}
+            >
+              <Ionicons name="shield-checkmark-outline" size={16} color={Colors.primary} />
+              <Text style={styles.outlineBtnText}>Chỉnh sửa quyền</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Quản lý tài khoản */}
-        <Text style={[styles.sectionTitle, styles.sectionTitleStandalone]}>Quản lý tài khoản</Text>
+        {canManageStaff && (
+          <>
+            <Text style={[styles.sectionTitle, styles.sectionTitleStandalone]}>Quản lý tài khoản</Text>
 
-        {resetSent && (
-          <View style={styles.successBanner}>
-            <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />
-            <Text style={styles.successText}>
-              Đã gửi email đặt lại mật khẩu tới {staff.email}
-            </Text>
-            <TouchableOpacity activeOpacity={0.7} onPress={() => setResetSent(false)}>
-              <Ionicons name="close" size={16} color={Colors.textSecondary} />
-            </TouchableOpacity>
-          </View>
+            <View style={styles.card}>
+              <AccountRow
+                icon="key-outline"
+                title="Mật khẩu đăng nhập"
+                description="Chưa cấu hình gửi email — nhờ Admin đặt lại qua backend"
+              />
+              <View style={styles.divider} />
+              <AccountRow
+                icon={isLocked ? 'lock-open-outline' : 'ban-outline'}
+                title={isLocked ? 'Mở khoá tài khoản' : 'Khoá tài khoản'}
+                description={
+                  isLocked
+                    ? 'Cho phép nhân viên đăng nhập và làm việc trở lại'
+                    : 'Tạm ngừng đăng nhập cho tới khi mở khoá'
+                }
+                onPress={isLocked ? confirmUnlock : openLock}
+              />
+              <View style={styles.divider} />
+              <AccountRow
+                icon="trash-outline"
+                title="Xoá nhân viên"
+                description="Xoá vĩnh viễn hồ sơ khỏi hệ thống"
+                danger
+                onPress={openDelete}
+              />
+            </View>
+          </>
         )}
-
-        <View style={styles.card}>
-          <AccountRow
-            icon="lock-closed-outline"
-            title="Đặt lại mật khẩu"
-            description="Gửi link đặt lại mật khẩu qua email nhân viên"
-            onPress={async () => {
-              try {
-                await resetStaffPassword(staff.id);
-                setResetSent(true);
-              } catch {
-                // Lỗi đã được ToastContext hiển thị
-              }
-            }}
-          />
-          <View style={styles.divider} />
-          <AccountRow
-            icon={isLocked ? 'lock-open-outline' : 'ban-outline'}
-            title={isLocked ? 'Mở khoá tài khoản' : 'Khoá tài khoản'}
-            description={
-              isLocked
-                ? 'Cho phép nhân viên đăng nhập và làm việc trở lại'
-                : 'Tạm ngừng đăng nhập cho tới khi mở khoá'
-            }
-            onPress={isLocked ? confirmUnlock : openLock}
-          />
-          <View style={styles.divider} />
-          <AccountRow
-            icon="trash-outline"
-            title="Xoá nhân viên"
-            description="Xoá vĩnh viễn hồ sơ khỏi hệ thống"
-            danger
-            onPress={openDelete}
-          />
-        </View>
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
@@ -654,7 +668,8 @@ interface AccountRowProps {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   description: string;
-  onPress: () => void;
+  /** Bỏ trống = hàng chỉ để hiển thị, không bấm được */
+  onPress?: () => void;
   danger?: boolean;
 }
 
@@ -665,17 +680,22 @@ const AccountRow: React.FC<AccountRowProps> = ({
   onPress,
   danger = false,
 }) => (
-  <TouchableOpacity style={styles.accountRow} activeOpacity={0.8} onPress={onPress}>
+  <TouchableOpacity
+    style={styles.accountRow}
+    activeOpacity={0.8}
+    onPress={onPress}
+    disabled={!onPress}
+  >
     <View style={[styles.infoIcon, danger && styles.infoIconDanger]}>
       <Ionicons name={icon} size={16} color={danger ? '#DC2626' : Colors.primary} />
     </View>
     <View style={styles.flex}>
       <Text style={[styles.accountTitle, danger && styles.accountTitleDanger]}>{title}</Text>
-      <Text style={styles.accountDescription} numberOfLines={1}>
+      <Text style={styles.accountDescription} numberOfLines={2}>
         {description}
       </Text>
     </View>
-    <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+    {onPress ? <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} /> : null}
   </TouchableOpacity>
 );
 
@@ -962,24 +982,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: Colors.primary,
-  },
-  successBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.primaryLight,
-    borderWidth: 1,
-    borderColor: Colors.primaryBorder,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
-  },
-  successText: {
-    flex: 1,
-    fontSize: 11,
-    fontWeight: '600',
-    color: Colors.statusSuccess,
   },
   accountRow: {
     flexDirection: 'row',

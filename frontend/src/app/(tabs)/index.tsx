@@ -48,9 +48,19 @@ interface DashboardData {
 
 export default function OverviewScreen() {
   const router = useRouter();
-  const { currentBranch, orders, refreshAll, isAuthenticated, can, isAdmin } = useApp();
+  const {
+    currentBranch,
+    currentUser,
+    orders,
+    refreshAll,
+    isAuthenticated,
+    can,
+    canViewStaff,
+    isAdmin,
+  } = useApp();
   const { showError } = useToast();
   const canViewRevenue = can('revenue');
+  const canAdjustPrice = isAdmin || (currentUser.staffRole === 'Quản lý' && can('pricing'));
 
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('TODAY');
   const [branchSelection, setBranchSelection] = useState(() => ({
@@ -216,20 +226,20 @@ export default function OverviewScreen() {
             'Tài khoản của bạn không có quyền nhập hàng.'
           )}
           onAdjustPrice={openGuarded(
-            isAdmin,
+            canAdjustPrice,
             '/price-adjust',
-            'Chỉ Admin được điều chỉnh giá bán.'
+            'Quản lý cần được Admin cấp quyền mới được chỉnh giá bán.'
           )}
           onViewCustomers={openGuarded(
-            can('staff'),
+            canViewStaff,
             '/(tabs)/staff',
-            'Chỉ Quản lý chi nhánh hoặc Admin được xem Nhân viên.'
+            'Không thể xem danh sách nhân viên.'
           )}
           disabledActions={[
             ...(can('inventory') ? [] : ['create_transfer' as const]),
             ...(can('import') ? [] : ['import_stock' as const]),
-            ...(isAdmin ? [] : ['adjust_price' as const]),
-            ...(can('staff') ? [] : ['customers' as const]),
+            ...(canAdjustPrice ? [] : ['adjust_price' as const]),
+            ...(canViewStaff ? [] : ['customers' as const]),
           ]}
         />
 

@@ -26,6 +26,13 @@
     "plugins": [
       "expo-router",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép ứng dụng chọn ảnh minh chứng hàng hết hạn.",
+          "cameraPermission": "Cho phép ứng dụng chụp ảnh minh chứng hàng hết hạn."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",

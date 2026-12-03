@@ -56,7 +56,7 @@ export interface InventoryItem {
   currentStock: number;
   minThreshold: number; // Ngưỡng báo động sắp hết
   unit: string;
-  price: number;
+  price?: number;
   lastImportPrice?: number;
   category: string; // Danh mục sản phẩm, VD: "Trang phục", "Phụ kiện"
   barcode?: string; // Mã vạch (nếu có)
@@ -74,6 +74,7 @@ export interface StockTransferItem {
   quantity: number;
   unit: string;
   importPrice?: number;
+  expiryDate?: string;
 }
 
 /** Chi tiết báo thiếu của một mặt hàng trong phiếu kho */
@@ -92,7 +93,9 @@ export interface StockTransferNote {
   type: StockTransferType;
   status: StockTransferStatus;
   fromBranchId?: string;
+  fromBranchName?: string;
   toBranchId: string;
+  toBranchName?: string;
   createdAt: string;
   createdByName: string;
   handlerName?: string; // Người chuyển hàng (nhân viên vận chuyển)
@@ -107,7 +110,7 @@ export interface StockTransferNote {
 
 // Nhân viên
 export type StaffStatus = 'ACTIVE' | 'LOCKED';
-export type StaffRoleKey = 'MANAGER' | 'SALES' | 'WAREHOUSE';
+export type StaffRoleKey = 'MANAGER' | 'STAFF';
 export type StaffPermissionKey =
   | 'orders'
   | 'products'
@@ -126,7 +129,7 @@ export interface Staff {
   name: string;
   phone: string;
   email: string;
-  role: string; // "Quản lý", "Bán hàng", "Kho hàng"
+  role: string; // "Quản lý" hoặc "Nhân viên"
   status: StaffStatus;
   isCashier: boolean;
   isLoggedInPOS: boolean;

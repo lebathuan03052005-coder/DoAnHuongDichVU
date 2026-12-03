@@ -24,11 +24,12 @@ export default function StaffPermissionsScreen() {
   const { findStaff, updateStaffPermissions, isAdmin } = useApp();
   const { showError } = useToast();
   const availableRoles = STAFF_ROLE_OPTIONS.filter((option) => isAdmin || option.key !== 'MANAGER');
+  const canManagePermissions = isAdmin;
 
   /** Chỉ dùng đúng nhân viên theo id — không fallback sang người khác khi id sai */
   const staff = useMemo(() => findStaff(id ?? ''), [findStaff, id]);
 
-  const initialRole = staff ? roleKeyOf(staff.role) : 'SALES';
+  const initialRole = staff ? roleKeyOf(staff.role) : 'STAFF';
   const [role, setRole] = useState<StaffRoleKey>(initialRole);
   const [permissions, setPermissions] = useState<StaffPermissions>(
     staff?.permissions ?? STAFF_ROLE_PRESETS[initialRole]
@@ -54,12 +55,17 @@ export default function StaffPermissionsScreen() {
     setPermissions(STAFF_ROLE_PRESETS[nextRole]);
   };
 
-  const togglePermission = (key: keyof StaffPermissions) => {
-    setPermissions((prev) => ({ ...prev, [key]: !prev[key] }));
+  const togglePermission = (key: keyof StaffPermissions, nextValue: boolean) => {
+    setPermissions((prev) => ({
+      ...prev,
+      [key]: nextValue,
+      ...(key === 'staff' && !nextValue ? { pricing: false } : {}),
+    }));
+    if (key === 'staff') setRole(nextValue ? 'MANAGER' : 'STAFF');
   };
 
   const save = async () => {
-    if (submitting) return;
+    if (submitting || !canManagePermissions) return;
     setSubmitting(true);
     try {
       await updateStaffPermissions(staff.id, STAFF_ROLE_LABEL[role], permissions);
@@ -85,7 +91,7 @@ export default function StaffPermissionsScreen() {
 
         <View style={styles.topBarText}>
           <Text style={styles.topBarTitle}>Phân quyền</Text>
-          <Text style={styles.topBarSubtitle}>
+          <Text style={styles.topBarSubtitle} numberOfLines={1}>
             {staff.name} · {staff.code}
           </Text>
         </View>
@@ -100,26 +106,32 @@ export default function StaffPermissionsScreen() {
       >
         <Text style={styles.sectionTitle}>Vai trò</Text>
         <Text style={styles.sectionCaption}>
-          Chọn vai trò để áp dụng bộ quyền mặc định, sau đó tinh chỉnh từng quyền bên dưới.
+          {canManagePermissions
+            ? 'Chọn vai trò để áp dụng bộ quyền mặc định, sau đó tinh chỉnh từng quyền bên dưới.'
+            : 'Các quyền đang áp dụng cho nhân viên này.'}
         </Text>
 
-        <View style={styles.roleRow}>
-          {availableRoles.map((option) => {
-            const isActive = option.key === role;
-            return (
-              <TouchableOpacity
-                key={option.key}
-                style={[styles.roleBtn, isActive && styles.roleBtnActive]}
-                activeOpacity={0.85}
-                onPress={() => changeRole(option.key)}
-              >
-                <Text style={[styles.roleText, isActive && styles.roleTextActive]}>
-                  {option.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {canManagePermissions ? (
+          <View style={styles.roleRow}>
+            {availableRoles.map((option) => {
+              const isActive = option.key === role;
+              return (
+                <TouchableOpacity
+                  key={option.key}
+                  style={[styles.roleBtn, isActive && styles.roleBtnActive]}
+                  activeOpacity={0.85}
+                  onPress={() => changeRole(option.key)}
+                >
+                  <Text style={[styles.roleText, isActive && styles.roleTextActive]}>
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <Text style={styles.readOnlyRole}>{STAFF_ROLE_LABEL[role]}</Text>
+        )}
 
         <View style={styles.permissionHeader}>
           <Text style={styles.sectionTitle}>Quyền truy cập</Text>
@@ -138,18 +150,23 @@ export default function StaffPermissionsScreen() {
                 description={permission.description}
                 value={permissions[permission.key]}
                 disabled={
+                  !canManagePermissions ||
                   permission.locked ||
-                  ((permission.key === 'pricing' || permission.key === 'staff') && !isAdmin)
+                  (permission.key === 'pricing' && (!isAdmin || role !== 'MANAGER'))
                 }
                 onDisabledPress={() =>
                   showError(
                     undefined,
-                    permission.locked
+                    !canManagePermissions
+                      ? 'Chỉ Admin được thay đổi phân quyền nhân viên.'
+                      : permission.locked
                       ? `“${permission.title}” luôn bật cho mọi tài khoản.`
-                      : 'Chỉ Admin được cấp quyền “Xem giá bán” và “Quản lý nhân viên”.'
+                      : permission.key === 'pricing' && role !== 'MANAGER'
+                        ? 'Quyền này chỉ áp dụng cho Quản lý.'
+                        : 'Chỉ Admin được thay đổi phân quyền nhân viên.'
                   )
                 }
-                onValueChange={() => togglePermission(permission.key)}
+                onValueChange={(nextValue) => togglePermission(permission.key, nextValue)}
               />
             </View>
           ))}
@@ -160,8 +177,9 @@ export default function StaffPermissionsScreen() {
             <Ionicons name="shield-half-outline" size={16} color={Colors.primary} />
           </View>
           <Text style={styles.noteText}>
-            Quyền thay đổi sẽ áp dụng ngay sau khi lưu. Quyền “Xem giá bán” và “Quản lý nhân viên”
-            chỉ Admin được cấp; nhân viên không bao giờ thấy chức năng nhân viên.
+            {canManagePermissions
+              ? 'Quyền thay đổi sẽ áp dụng ngay sau khi lưu. Chỉ Admin được thay đổi phân quyền; Admin có thể cấp quyền giá bán chung cho Quản lý.'
+              : 'Bạn đang xem quyền của nhân viên này. Chỉ Admin mới được thay đổi phân quyền; Quản lý chỉ chỉnh được giá bán chung khi được cấp quyền.'}
           </Text>
         </View>
 
@@ -170,24 +188,26 @@ export default function StaffPermissionsScreen() {
         </Text>
       </ScrollView>
 
-      <View style={styles.footer}>
-        <TouchableOpacity
-          style={styles.cancelBtn}
-          activeOpacity={0.7}
-          onPress={() => router.back()}
-        >
-          <Text style={styles.cancelText}>Hủy</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.saveBtn, submitting && { opacity: 0.5 }]}
-          activeOpacity={0.85}
-          disabled={submitting}
-          onPress={save}
-        >
-          <Ionicons name="checkmark" size={18} color="#FFFFFF" />
-          <Text style={styles.saveText}>Lưu phân quyền</Text>
-        </TouchableOpacity>
-      </View>
+      {canManagePermissions && (
+        <View style={styles.footer}>
+          <TouchableOpacity
+            style={styles.cancelBtn}
+            activeOpacity={0.7}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.cancelText}>Hủy</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.saveBtn, submitting && { opacity: 0.5 }]}
+            activeOpacity={0.85}
+            disabled={submitting}
+            onPress={save}
+          >
+            <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+            <Text style={styles.saveText}>Lưu phân quyền</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -252,6 +272,13 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     padding: 4,
     marginTop: 12,
+    marginBottom: 20,
+  },
+  readOnlyRole: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginTop: 10,
     marginBottom: 20,
   },
   roleBtn: {

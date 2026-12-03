@@ -21,46 +21,35 @@ export const PERMISSION_KEYS = [
 export const DEFAULT_STAFF_PASSWORD = '123456';
 
 /**
- * Bộ quyền mặc định theo chức danh (khớp presets ở frontend):
- * - pricing: xem giá bán/giá nhập — chỉ Admin được cấp thêm cho nhân viên.
- * - staff: quản lý nhân viên — chỉ có ở chức danh Quản lý.
+ * Bộ quyền mặc định theo chức danh (khớp presets ở frontend). Nhân viên không
+ * xem giá hoặc hồ sơ đồng nghiệp; Admin có thể cấp quyền giá riêng cho Quản lý.
  */
 export const ROLE_PRESETS = {
   MANAGER: {
     orders: true,
     products: true,
-    pricing: true,
+    pricing: false,
     import: true,
     inventory: true,
     revenue: true,
     staff: true,
   },
-  SALES: {
+  STAFF: {
     orders: true,
-    products: true,
-    pricing: false,
-    import: false,
-    inventory: true,
-    revenue: true,
-    staff: false,
-  },
-  WAREHOUSE: {
-    orders: false,
     products: true,
     pricing: false,
     import: true,
     inventory: true,
-    revenue: false,
+    revenue: true,
     staff: false,
   },
 };
 
-/** staff.role là chuỗi hiển thị ("Bán hàng") — đổi ngược về khoá vai trò */
-export const roleKeyOf = (role) => {
-  if (role === 'Quản lý') return 'MANAGER';
-  if (role === 'Kho hàng') return 'WAREHOUSE';
-  return 'SALES';
-};
+export const roleKeyOf = (role) =>
+  role === 'Quản lý' || role === 'MANAGER' ? 'MANAGER' : 'STAFF';
+
+export const staffRoleLabelOf = (role) =>
+  roleKeyOf(role) === 'MANAGER' ? 'Quản lý' : 'Nhân viên';
 
 /**
  * 3 vai trò tài khoản: ADMIN (chủ hệ thống), MANAGER (Quản lý chi nhánh),
@@ -151,6 +140,13 @@ export const mapTransferItem = (row) => ({
   quantity: row.quantity,
   unit: row.unit,
   ...(row.import_price != null ? { importPrice: row.import_price } : {}),
+  ...(row.expiry_date
+    ? {
+        expiryDate: row.expiry_date instanceof Date
+          ? `${row.expiry_date.getFullYear()}-${String(row.expiry_date.getMonth() + 1).padStart(2, '0')}-${String(row.expiry_date.getDate()).padStart(2, '0')}`
+          : String(row.expiry_date).slice(0, 10),
+      }
+    : {}),
 });
 
 export const mapShortageLine = (row) => ({
@@ -168,7 +164,9 @@ export const mapTransfer = (row, items, shortageItems) => ({
   type: row.type,
   status: row.status,
   ...(row.from_branch_id ? { fromBranchId: row.from_branch_id } : {}),
+  ...(row.from_branch_name ? { fromBranchName: row.from_branch_name } : {}),
   toBranchId: row.to_branch_id,
+  ...(row.to_branch_name ? { toBranchName: row.to_branch_name } : {}),
   createdAt: row.created_at,
   createdByName: row.created_by_name,
   ...(row.handler_name ? { handlerName: row.handler_name } : {}),

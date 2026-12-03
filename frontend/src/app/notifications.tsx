@@ -5,7 +5,10 @@ import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
 import { EmptyState } from '../components/common/EmptyState';
-import { AppNotification, notificationService } from '../services/api/notificationService';
+import { notificationService } from '../services/api/notificationService';
+import type { AppNotification } from '../services/api/notificationService';
+import { cleanupService } from '../services/api/cleanupService';
+import type { CleanupRequest } from '../services/api/cleanupService';
 import { formatDateTime } from '../utils/format';
 
 export default function NotificationsScreen() {
@@ -13,13 +16,19 @@ export default function NotificationsScreen() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [cleanup, setCleanup] = useState<CleanupRequest | null>(null);
+  const [decliningCleanup, setDecliningCleanup] = useState(false);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     try {
-      const result = await notificationService.list();
+      const [result, pendingCleanup] = await Promise.all([
+        notificationService.list(),
+        cleanupService.getPending().catch(() => null),
+      ]);
       setItems(result.items);
       setUnreadCount(result.unreadCount);
+      setCleanup(pendingCleanup);
     } catch {
       Alert.alert('Không tải được thông báo', 'Vui lòng kiểm tra kết nối và thử lại.');
     } finally {
@@ -39,6 +48,20 @@ export default function NotificationsScreen() {
       setUnreadCount(0);
     } catch {
       Alert.alert('Chưa cập nhật được', 'Không thể đánh dấu thông báo đã đọc. Vui lòng thử lại.');
+    }
+  };
+
+  const declineCleanup = async () => {
+    if (!cleanup || decliningCleanup) return;
+    setDecliningCleanup(true);
+    try {
+      await cleanupService.decline(cleanup.id);
+      setCleanup(null);
+      Alert.alert('Đã từ chối dọn dẹp', 'Các thông báo cũ của bạn sẽ được giữ lại.');
+    } catch {
+      Alert.alert('Chưa từ chối được', 'Vui lòng kiểm tra kết nối và thử lại.');
+    } finally {
+      setDecliningCleanup(false);
     }
   };
 
@@ -77,6 +100,30 @@ export default function NotificationsScreen() {
         </TouchableOpacity>
       </View>
 
+      {cleanup && (
+        <View style={styles.cleanupCard}>
+          <View style={styles.cleanupIconWrap}>
+            <Ionicons name="trash-outline" size={20} color={Colors.primary} />
+          </View>
+          <View style={styles.cleanupBody}>
+            <Text style={styles.cleanupTitle}>Dọn dẹp thông báo cũ</Text>
+            <Text style={styles.cleanupMessage}>
+              {cleanup.itemCount} thông báo đã đọc sẽ bị xoá vĩnh viễn từ {formatDateTime(cleanup.expiresAt)}. Từ chối nếu bạn muốn giữ lại.
+            </Text>
+            <TouchableOpacity
+              style={styles.declineButton}
+              onPress={() => void declineCleanup()}
+              disabled={decliningCleanup}
+              accessibilityRole="button"
+            >
+              <Text style={styles.declineText}>
+                {decliningCleanup ? 'Đang từ chối…' : 'Từ chối dọn dẹp'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {loading ? (
         <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>
       ) : items.length === 0 ? (
@@ -100,7 +147,11 @@ export default function NotificationsScreen() {
               accessibilityRole="button"
             >
               <View style={[styles.iconWrap, !item.isRead && styles.unreadIconWrap]}>
-                <Ionicons name={item.type === 'INVENTORY' ? 'cube-outline' : item.type === 'ORDER' ? 'receipt-outline' : 'notifications-outline'} size={20} color={Colors.primary} />
+                <Ionicons
+                  name={item.type === 'INVENTORY' ? 'cube-outline' : item.type === 'ORDER' ? 'receipt-outline' : item.type === 'STOCK_TRANSFER' ? 'swap-horizontal-outline' : item.type === 'EXPIRY' ? 'alert-circle-outline' : item.type === 'CLEANUP' ? 'trash-outline' : 'notifications-outline'}
+                  size={20}
+                  color={Colors.primary}
+                />
               </View>
               <View style={styles.itemBody}>
                 <View style={styles.itemTitleRow}>
@@ -131,6 +182,13 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyContent: { flexGrow: 1, justifyContent: 'center' },
   list: { paddingHorizontal: 16, paddingVertical: 12 },
+  cleanupCard: { flexDirection: 'row', gap: 12, marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 14, backgroundColor: Colors.primaryLight, borderWidth: 1, borderColor: Colors.primaryBorder },
+  cleanupIconWrap: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center' },
+  cleanupBody: { flex: 1 },
+  cleanupTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  cleanupMessage: { marginTop: 5, fontSize: 13, lineHeight: 19, color: Colors.textSecondary },
+  declineButton: { alignSelf: 'flex-start', minHeight: 36, justifyContent: 'center', marginTop: 10, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: Colors.primaryBorder, backgroundColor: Colors.surface },
+  declineText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
   item: { flexDirection: 'row', gap: 12, padding: 14, marginBottom: 10, borderRadius: 14, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.borderLight },
   unreadItem: { borderColor: Colors.primaryBorder, backgroundColor: '#FBFEFC' },
   iconWrap: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.borderLight, alignItems: 'center', justifyContent: 'center' },

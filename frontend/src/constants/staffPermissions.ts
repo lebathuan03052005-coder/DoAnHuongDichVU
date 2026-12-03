@@ -2,14 +2,20 @@ import { StaffPermissionKey, StaffPermissions, StaffRoleKey } from '../types';
 
 export const STAFF_ROLE_OPTIONS: { key: StaffRoleKey; label: string }[] = [
   { key: 'MANAGER', label: 'Quản lý' },
-  { key: 'SALES', label: 'Bán hàng' },
-  { key: 'WAREHOUSE', label: 'Kho hàng' },
+  { key: 'STAFF', label: 'Nhân viên' },
 ];
 
 export const STAFF_ROLE_LABEL: Record<StaffRoleKey, string> = {
   MANAGER: 'Quản lý',
-  SALES: 'Bán hàng',
-  WAREHOUSE: 'Kho hàng',
+  STAFF: 'Nhân viên',
+};
+
+/** Chuẩn hoá chức vụ để hiển thị gọn trong hồ sơ và danh sách nhân viên. */
+export const staffRoleDisplayLabel = (role: string): string => {
+  const normalized = role.trim().toLocaleLowerCase('vi');
+  if (normalized === 'quản lý' || normalized === 'manager') return 'Quản lý';
+  if (normalized === 'admin') return 'Admin';
+  return 'Nhân viên';
 };
 
 export interface StaffPermissionDef {
@@ -29,14 +35,13 @@ export const STAFF_PERMISSIONS: StaffPermissionDef[] = [
   {
     key: 'products',
     title: 'Thông tin sản phẩm',
-    description: 'Chỉ xem thông tin sản phẩm (mặc định)',
+    description: 'Xem tên, mã và tồn kho; không bao gồm giá bán',
     locked: true,
   },
   {
-    // Quyền xem giá: chỉ Admin được cấp cho nhân viên; sửa giá vẫn chỉ Admin làm.
     key: 'pricing',
-    title: 'Xem giá bán',
-    description: 'Xem giá bán và giá nhập sản phẩm',
+    title: 'Xem / chỉnh giá bán',
+    description: 'Chỉ Quản lý được Admin cấp quyền mới xem và chỉnh giá bán',
   },
   {
     key: 'import',
@@ -56,49 +61,38 @@ export const STAFF_PERMISSIONS: StaffPermissionDef[] = [
   {
     key: 'staff',
     title: 'Quản lý nhân viên',
-    description: 'Tạo, khoá và phân quyền nhân viên',
+    description: 'Xem và quản lý nhân viên trong chi nhánh',
   },
 ];
 
 /**
- * Quyền mặc định theo từng vai trò. `staff` chỉ có ở Quản lý; `pricing` (xem
- * giá) của nhân viên do Admin cấp thêm.
+ * Nhân viên dùng nghiệp vụ cửa hàng nhưng không xem giá hay hồ sơ đồng nghiệp.
+ * Quản lý có quyền theo chi nhánh; Admin mới có thể cấp quyền chỉnh giá.
  */
 export const STAFF_ROLE_PRESETS: Record<StaffRoleKey, StaffPermissions> = {
   MANAGER: {
     orders: true,
     products: true,
-    pricing: true,
+    pricing: false,
     import: true,
     inventory: true,
     revenue: true,
     staff: true,
   },
-  SALES: {
+  STAFF: {
     orders: true,
-    products: true,
-    pricing: false,
-    import: false,
-    inventory: true,
-    revenue: true,
-    staff: false,
-  },
-  WAREHOUSE: {
-    orders: false,
     products: true,
     pricing: false,
     import: true,
     inventory: true,
-    revenue: false,
+    revenue: true,
     staff: false,
   },
 };
 
-/** staff.role là chuỗi hiển thị ("Bán hàng") — đổi ngược về khoá vai trò */
+/** Các tên vai trò cũ đều được hiểu là Nhân viên để tương thích khi khôi phục dữ liệu. */
 export const roleKeyOf = (role: string): StaffRoleKey => {
-  if (role === STAFF_ROLE_LABEL.MANAGER) return 'MANAGER';
-  if (role === STAFF_ROLE_LABEL.WAREHOUSE) return 'WAREHOUSE';
-  return 'SALES';
+  return role === STAFF_ROLE_LABEL.MANAGER || role === 'MANAGER' ? 'MANAGER' : 'STAFF';
 };
 
 export const countPermissions = (permissions: StaffPermissions): number =>

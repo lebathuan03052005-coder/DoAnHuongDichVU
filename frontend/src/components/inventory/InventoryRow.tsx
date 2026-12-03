@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Image } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
 import { productImage } from '../../constants/productImages';
@@ -10,11 +11,14 @@ import { getStockLevel, getStockRatio, STOCK_LEVEL_COLOR, STOCK_LEVEL_LABEL } fr
 
 interface InventoryRowProps {
   item: InventoryItem;
+  onDragStart?: (item: InventoryItem) => void;
+  onDragMove?: (absoluteY: number) => void;
+  onDragEnd?: (item: InventoryItem, absoluteY: number) => void;
 }
 
-export const InventoryRow: React.FC<InventoryRowProps> = ({ item }) => {
+export const InventoryRow: React.FC<InventoryRowProps> = ({ item, onDragStart, onDragMove, onDragEnd }) => {
   const { can } = useApp();
-  // Quyền xem giá do Admin cấp (màn Phân quyền nhân viên).
+  // Giá chỉ hiển thị cho Admin hoặc Quản lý được Admin cấp quyền.
   const canViewPrice = can('pricing');
   const level = getStockLevel(item);
   const ratio = getStockRatio(item);
@@ -23,8 +27,15 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ item }) => {
 
   const barColor =
     level === 'OUT' ? '#DC2626' : level === 'LOW' ? '#D97706' : Colors.primary;
+  const dragGesture = Gesture.Pan()
+    .activateAfterLongPress(450)
+    .onStart(() => onDragStart?.(item))
+    .onUpdate((event) => onDragMove?.(event.absoluteY))
+    .onEnd((event) => onDragEnd?.(item, event.absoluteY))
+    .runOnJS(true);
 
   return (
+    <GestureDetector gesture={dragGesture}>
     <View style={styles.card}>
       <View style={styles.topRow}>
         <View style={styles.thumb}>
@@ -40,7 +51,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ item }) => {
             {item.name}
           </Text>
           <Text style={styles.sku}>
-            {item.sku} · {canViewPrice ? formatCurrency(item.price) : 'Giá: ẩn'}
+            {item.sku} · {canViewPrice ? formatCurrency(item.price ?? 0) : 'Giá: ẩn'}
           </Text>
         </View>
         <View style={[styles.badge, { backgroundColor: color.bg }]}>
@@ -66,6 +77,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ item }) => {
         <Text style={styles.thresholdText}>Ngưỡng tối thiểu: {item.minThreshold}</Text>
       </View>
     </View>
+    </GestureDetector>
   );
 };
 

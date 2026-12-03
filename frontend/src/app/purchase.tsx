@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -10,11 +11,15 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { productImage } from '../constants/productImages';
 import { useApp } from '../context/AppContext';
-import { formatCurrency } from '../utils/format';
+import { formatCurrency, formatDateTime } from '../utils/format';
+import {
+  purchaseDraftService,
+  type PurchaseDraft,
+} from '../services/api/purchaseDraftService';
 import { getLastImportPrice } from '../components/purchase/ItemPickerModal';
 
 /**
@@ -22,7 +27,8 @@ import { getLastImportPrice } from '../components/purchase/ItemPickerModal';
  * Bấm dấu cộng (trên đầu trang hoặc trên từng sản phẩm) để mở phiếu nhập kho.
  */
 export default function PurchaseEntryScreen() {
-  const { currentBranch, inventory } = useApp();
+  const { currentBranch, inventory, can } = useApp();
+  const canViewPrices = can('pricing');
   const [query, setQuery] = useState('');
 
   const branchItems = useMemo(
@@ -31,6 +37,49 @@ export default function PurchaseEntryScreen() {
   );
 
   const keyword = query.trim().toLowerCase();
+
+  /** Nháp phiếu nhập đã lưu trên server (vẫn còn sau khi đăng xuất) */
+  const [drafts, setDrafts] = useState<PurchaseDraft[]>([]);
+
+  const loadDrafts = useCallback(async () => {
+    try {
+      setDrafts(await purchaseDraftService.list());
+    } catch {
+      // Không tải được nháp: vẫn dùng được phần nhập hàng bên dưới.
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDrafts();
+    }, [loadDrafts])
+  );
+
+  const openDraft = (draftId: string) => {
+    router.push({ pathname: '/purchase-receipt', params: { draftId } });
+  };
+
+  const removeDraft = async (draftId: string) => {
+    try {
+      await purchaseDraftService.remove(draftId);
+      setDrafts((current) => current.filter((draft) => draft.id !== draftId));
+    } catch {
+      Alert.alert('Chưa xoá được nháp', 'Vui lòng kiểm tra kết nối và thử lại.');
+    }
+  };
+
+  const confirmRemoveDraft = (draft: PurchaseDraft) => {
+    Alert.alert(`Huỷ nháp ${draft.code}?`, 'Nháp này sẽ bị xoá khỏi danh sách đã lưu.', [
+      { text: 'Giữ lại', style: 'cancel' },
+      {
+        text: 'Huỷ nháp',
+        style: 'destructive',
+        onPress: () => {
+          void removeDraft(draft.id);
+        },
+      },
+    ]);
+  };
 
   const matches = useMemo(
     () =>
@@ -108,6 +157,58 @@ export default function PurchaseEntryScreen() {
           </TouchableOpacity>
         </View>
 
+        {drafts.length > 0 && (
+          <>
+            <View style={styles.listHeader}>
+              <Text style={styles.listTitle}>Phiếu nhập đang lưu</Text>
+              <Text style={styles.listMeta}>{drafts.length} nháp</Text>
+            </View>
+
+            <View style={styles.listCard}>
+              {drafts.map((draft) => {
+                const totalUnits = draft.lines.reduce(
+                  (sum, line) => sum + line.quantity,
+                  0
+                );
+                return (
+                  <View key={draft.id} style={styles.draftRow}>
+                    <TouchableOpacity
+                      style={styles.draftOpen}
+                      activeOpacity={0.75}
+                      onPress={() => openDraft(draft.id)}
+                    >
+                      <View style={styles.draftIcon}>
+                        <Ionicons
+                          name="document-text-outline"
+                          size={18}
+                          color={Colors.primary}
+                        />
+                      </View>
+                      <View style={styles.rowInfo}>
+                        <Text style={styles.rowName} numberOfLines={1}>
+                          {draft.code}
+                        </Text>
+                        <Text style={styles.rowMeta} numberOfLines={1}>
+                          {draft.lines.length} mặt hàng · {totalUnits} đơn vị · cập nhật{' '}
+                          {formatDateTime(draft.updatedAt)}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.draftTrash}
+                      hitSlop={8}
+                      activeOpacity={0.75}
+                      onPress={() => confirmRemoveDraft(draft)}
+                    >
+                      <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          </>
+        )}
+
         {notFound && (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
@@ -115,16 +216,20 @@ export default function PurchaseEntryScreen() {
             </View>
             <Text style={styles.emptyTitle}>Chưa có “{query.trim()}” trong kho</Text>
             <Text style={styles.emptyDesc}>
-              Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.
+              {canViewPrices
+                ? 'Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.'
+                : 'Bạn có thể nhập các sản phẩm đã có trong danh mục.'}
             </Text>
-            <TouchableOpacity
-              style={styles.createBtn}
-              activeOpacity={0.85}
-              onPress={() => openReceipt({ newName: query.trim() })}
-            >
-              <Ionicons name="add" size={16} color="#FFFFFF" />
-              <Text style={styles.createText}>Tạo sản phẩm mới</Text>
-            </TouchableOpacity>
+            {canViewPrices && (
+              <TouchableOpacity
+                style={styles.createBtn}
+                activeOpacity={0.85}
+                onPress={() => openReceipt({ newName: query.trim() })}
+              >
+                <Ionicons name="add" size={16} color="#FFFFFF" />
+                <Text style={styles.createText}>Tạo sản phẩm mới</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -139,7 +244,7 @@ export default function PurchaseEntryScreen() {
 
             <View style={styles.listCard}>
               {list.map((item) => {
-                const importPrice = getLastImportPrice(item);
+                const importPrice = canViewPrices ? getLastImportPrice(item) : undefined;
                 return (
                   <TouchableOpacity
                     key={item.id}
@@ -155,7 +260,9 @@ export default function PurchaseEntryScreen() {
                       <Text style={styles.rowMeta} numberOfLines={1}>
                         Tồn kho: {item.currentStock} ·{' '}
                         {importPrice === undefined
-                          ? 'Chưa có giá nhập'
+                          ? canViewPrices
+                            ? 'Chưa có giá nhập'
+                            : 'Giá nhập ẩn'
                           : `Giá nhập gần nhất ${formatCurrency(importPrice)}`}
                       </Text>
                     </View>
@@ -358,6 +465,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingVertical: 10,
+  },
+  draftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  draftOpen: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  draftIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  draftTrash: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
   },
   thumb: {
     width: 44,

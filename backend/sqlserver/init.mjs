@@ -54,6 +54,16 @@ const ensureImportPriceColumn = async () => {
   }
 };
 
+const ensureExpiryDateColumn = async () => {
+  const result = await pool.request().query(
+    `SELECT 1 AS exists_column FROM sys.columns
+     WHERE object_id = OBJECT_ID(N'dbo.stock_transfer_items') AND name = N'expiry_date'`
+  );
+  if (result.recordset.length === 0) {
+    await pool.request().query('ALTER TABLE dbo.stock_transfer_items ADD expiry_date DATE NULL');
+  }
+};
+
 const ensureCostPriceColumn = async () => {
   const result = await pool
     .request()
@@ -176,6 +186,153 @@ const ensureNotificationsTable = async () => {
   `);
 };
 
+/** Bổ sung bảng phiếu dọn dẹp thông báo cho database đã tạo từ schema cũ. */
+const ensureCleanupRequestsTable = async () => {
+  await pool.request().query(`
+    IF OBJECT_ID(N'dbo.cleanup_requests', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.cleanup_requests (
+        id NVARCHAR(40) NOT NULL CONSTRAINT PK_cleanup_requests PRIMARY KEY,
+        recipient_user_id NVARCHAR(20) NOT NULL,
+        notification_code NVARCHAR(30) NOT NULL,
+        item_count INT NOT NULL,
+        status NVARCHAR(20) NOT NULL CONSTRAINT DF_cleanup_status DEFAULT N'PENDING',
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_cleanup_created DEFAULT SYSDATETIME(),
+        expires_at DATETIME2(0) NOT NULL,
+        resolved_at DATETIME2(0) NULL,
+        CONSTRAINT FK_cleanup_requests_recipient FOREIGN KEY (recipient_user_id)
+          REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
+        CONSTRAINT CK_cleanup_status CHECK (
+          status IN (N'PENDING', N'DECLINED', N'COMPLETED')
+        )
+      );
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_requests') AND name = N'idx_cleanup_requests_recipient_created')
+      CREATE INDEX idx_cleanup_requests_recipient_created ON dbo.cleanup_requests(recipient_user_id, created_at DESC);
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_requests') AND name = N'idx_cleanup_requests_due')
+      CREATE INDEX idx_cleanup_requests_due ON dbo.cleanup_requests(status, expires_at);
+
+    IF OBJECT_ID(N'dbo.cleanup_request_items', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.cleanup_request_items (
+        request_id NVARCHAR(40) NOT NULL,
+        notification_id NVARCHAR(40) NOT NULL,
+        CONSTRAINT PK_cleanup_request_items PRIMARY KEY (request_id, notification_id),
+        CONSTRAINT FK_cleanup_item_request FOREIGN KEY (request_id)
+          REFERENCES dbo.cleanup_requests(id) ON DELETE CASCADE
+      );
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_request_items') AND name = N'idx_cleanup_request_items_notification')
+      CREATE INDEX idx_cleanup_request_items_notification ON dbo.cleanup_request_items(notification_id);
+  `);
+};
+
+/** Bổ sung bảng nháp phiếu nhập cho database đã tạo từ schema cũ, không reset dữ liệu. */
+const ensurePurchaseDraftsTable = async () => {
+  await pool.request().query(`
+    IF OBJECT_ID(N'dbo.purchase_drafts', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.purchase_drafts (
+        id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
+        code              NVARCHAR(30)  NOT NULL,
+        branch_id         NVARCHAR(20)  NOT NULL,
+        created_by_user_id NVARCHAR(20) NOT NULL,
+        created_by_name   NVARCHAR(100) NOT NULL,
+        payload           NVARCHAR(MAX) NOT NULL,
+        updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+        CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+        CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
+          REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+      );
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.purchase_drafts') AND name = N'idx_purchase_drafts_owner')
+      CREATE INDEX idx_purchase_drafts_owner
+        ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
+  `);
+};
+
+/** Tá»“n theo lÃ´ vÃ  phiáº¿u hÃ ng háº¿t háº¡n; dá»¯ liá»‡u kho cÅ© Ä‘Æ°á»£c giÃ½ nguyÃªn trong lÃ´ khÃ´ng rÃµ háº¡n. */
+const ensureExpiryDisposalTables = async () => {
+  await pool.request().query(`
+    IF OBJECT_ID(N'dbo.inventory_lots', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.inventory_lots (
+        id NVARCHAR(40) NOT NULL CONSTRAINT PK_inventory_lots PRIMARY KEY,
+        branch_id NVARCHAR(20) NOT NULL,
+        sku NVARCHAR(20) NOT NULL,
+        source_transfer_id NVARCHAR(20) NULL,
+        received_quantity INT NOT NULL,
+        remaining_quantity INT NOT NULL,
+        expiry_date DATE NULL,
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSDATETIME(),
+        CONSTRAINT FK_inventory_lots_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+        CONSTRAINT FK_inventory_lots_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+        CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
+        CONSTRAINT CK_inventory_lots_received CHECK (received_quantity > 0),
+        CONSTRAINT CK_inventory_lots_remaining CHECK (remaining_quantity >= 0 AND remaining_quantity <= received_quantity)
+      );
+    END;
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.inventory_lots') AND name = N'idx_inventory_lots_expiry')
+      CREATE INDEX idx_inventory_lots_expiry ON dbo.inventory_lots(branch_id, sku, expiry_date, remaining_quantity);
+
+    IF OBJECT_ID(N'dbo.expired_disposals', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.expired_disposals (
+        id NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
+        code NVARCHAR(40) NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
+        branch_id NVARCHAR(20) NOT NULL,
+        lot_id NVARCHAR(40) NOT NULL,
+        sku NVARCHAR(20) NOT NULL,
+        product_name NVARCHAR(200) NOT NULL,
+        quantity INT NOT NULL,
+        unit NVARCHAR(20) NOT NULL,
+        expiry_date DATE NOT NULL,
+        reason NVARCHAR(30) NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
+        note NVARCHAR(500) NULL,
+        created_by_user_id NVARCHAR(20) NOT NULL,
+        created_by_name NVARCHAR(100) NOT NULL,
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSDATETIME(),
+        CONSTRAINT FK_expired_disposals_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+        CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
+        CONSTRAINT FK_expired_disposals_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+        CONSTRAINT FK_expired_disposals_account FOREIGN KEY (created_by_user_id) REFERENCES dbo.accounts(user_id),
+        CONSTRAINT CK_expired_disposals_quantity CHECK (quantity > 0),
+        CONSTRAINT CK_expired_disposals_reason CHECK (reason = N'EXPIRED')
+      );
+    END;
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposals') AND name = N'idx_expired_disposals_branch_created')
+      CREATE INDEX idx_expired_disposals_branch_created ON dbo.expired_disposals(branch_id, created_at DESC, id DESC);
+
+    IF OBJECT_ID(N'dbo.expired_disposal_evidence', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.expired_disposal_evidence (
+        id NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposal_evidence PRIMARY KEY,
+        disposal_id NVARCHAR(40) NOT NULL,
+        file_name NVARCHAR(200) NOT NULL,
+        mime_type NVARCHAR(50) NOT NULL,
+        data_base64 NVARCHAR(MAX) NOT NULL,
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSDATETIME(),
+        CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
+          REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
+      );
+    END;
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposal_evidence') AND name = N'idx_expired_disposal_evidence_disposal')
+      CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
+
+    -- Sá»‘ dÆ° kho cÅ© khÃ´ng thá»ƒ phÃ¢n bá»• chÃ­nh xÃ¡c vÃ o cÃ¡c hÃ³a Ä‘Æ¡n/lÃ´ cá»§a lá»‹ch sá»­;
+    -- ghi thÃ nh lÃ´ khÃ´ng rÃµ háº¡n, chá»‰ cÃ¡c láº§n nháº­p sau migration má»›i Ä‘Æ°á»£c gÃ¡n háº¡n dÃ¹ng.
+    INSERT INTO dbo.inventory_lots (id, branch_id, sku, received_quantity, remaining_quantity, expiry_date)
+    SELECT CONCAT(N'legacy-', i.id), i.branch_id, i.sku, i.quantity, i.quantity, NULL
+    FROM dbo.inventory i
+    WHERE i.quantity > 0 AND NOT EXISTS (
+      SELECT 1 FROM dbo.inventory_lots lot WHERE lot.branch_id = i.branch_id AND lot.sku = i.sku
+    );
+  `);
+};
+
 const ensureManagerPricingIsAdminGranted = async () => {
   await pool.request().query(`
     IF OBJECT_ID(N'dbo.app_migrations', N'U') IS NULL
@@ -199,6 +356,100 @@ const ensureManagerPricingIsAdminGranted = async () => {
   `);
 };
 
+const ensureStaffOperationalPermissions = async () => {
+  await pool.request().query(`
+    IF NOT EXISTS (
+      SELECT 1 FROM dbo.app_migrations
+      WHERE id = N'20261203_staff_operational_permissions'
+    )
+    BEGIN
+      UPDATE permission_row
+      SET enabled = 1
+      FROM dbo.staff_permissions permission_row
+      WHERE permission_row.permission IN
+        (N'orders', N'products', N'pricing', N'import', N'inventory', N'revenue');
+
+      UPDATE permission_row
+      SET enabled = CASE WHEN member.role = N'Quản lý' THEN 1 ELSE 0 END
+      FROM dbo.staff_permissions permission_row
+      JOIN dbo.staff member ON member.id = permission_row.staff_id
+      WHERE permission_row.permission = N'staff';
+
+      INSERT INTO dbo.staff_permissions (staff_id, permission, enabled)
+      SELECT member.id, permission_default.permission,
+        CASE
+          WHEN permission_default.permission = N'staff' AND member.role <> N'Quản lý' THEN 0
+          ELSE 1
+        END
+      FROM dbo.staff member
+      CROSS JOIN (VALUES
+        (N'orders'), (N'products'), (N'pricing'), (N'import'),
+        (N'inventory'), (N'revenue'), (N'staff')
+      ) permission_default(permission)
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM dbo.staff_permissions existing_permission
+        WHERE existing_permission.staff_id = member.id
+          AND existing_permission.permission = permission_default.permission
+      );
+
+      INSERT INTO dbo.app_migrations (id, applied_at)
+      VALUES (N'20261203_staff_operational_permissions', SYSDATETIME());
+    END;
+  `);
+};
+
+const ensureThreeStaffRolesAndScopedPricing = async () => {
+  await pool.request().query(`
+    IF NOT EXISTS (
+      SELECT 1 FROM dbo.app_migrations
+      WHERE id = N'20261203_three_staff_roles_scoped_pricing'
+    )
+    BEGIN
+      UPDATE dbo.staff
+      SET role = N'Nhân viên'
+      WHERE role <> N'Quản lý' AND role <> N'Nhân viên';
+
+      UPDATE account_row
+      SET role = CASE WHEN member.role = N'Quản lý' THEN N'MANAGER' ELSE N'STAFF' END
+      FROM dbo.accounts account_row
+      JOIN dbo.staff member ON member.id = account_row.staff_id;
+
+      UPDATE permission_row
+      SET enabled = CASE
+        WHEN permission_row.permission = N'pricing' THEN 0
+        WHEN permission_row.permission = N'staff' AND member.role = N'Quản lý' THEN 1
+        WHEN permission_row.permission = N'staff' THEN 0
+        ELSE 1
+      END
+      FROM dbo.staff_permissions permission_row
+      JOIN dbo.staff member ON member.id = permission_row.staff_id;
+
+      INSERT INTO dbo.staff_permissions (staff_id, permission, enabled)
+      SELECT member.id, permission_default.permission,
+        CASE
+          WHEN permission_default.permission = N'pricing' THEN 0
+          WHEN permission_default.permission = N'staff' AND member.role <> N'Quản lý' THEN 0
+          ELSE 1
+        END
+      FROM dbo.staff member
+      CROSS JOIN (VALUES
+        (N'orders'), (N'products'), (N'pricing'), (N'import'),
+        (N'inventory'), (N'revenue'), (N'staff')
+      ) permission_default(permission)
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM dbo.staff_permissions existing_permission
+        WHERE existing_permission.staff_id = member.id
+          AND existing_permission.permission = permission_default.permission
+      );
+
+      INSERT INTO dbo.app_migrations (id, applied_at)
+      VALUES (N'20261203_three_staff_roles_scoped_pricing', SYSDATETIME());
+    END;
+  `);
+};
+
 const hasSchema = await tableExists('products');
 
 if (reset || !hasSchema) {
@@ -209,11 +460,17 @@ if (reset || !hasSchema) {
 }
 
 await ensureImportPriceColumn();
+await ensureExpiryDateColumn();
 await ensureCostPriceColumn();
 await ensureCitizenIdColumn();
 await ensureStaffBranchAssignments();
 await ensureNotificationsTable();
+await ensureCleanupRequestsTable();
+await ensurePurchaseDraftsTable();
+await ensureExpiryDisposalTables();
 await ensureManagerPricingIsAdminGranted();
+await ensureStaffOperationalPermissions();
+await ensureThreeStaffRolesAndScopedPricing();
 
 console.log('');
 console.log(`  CSDL: ${config.databaseLabel}`);
@@ -221,7 +478,8 @@ console.log(
   `  ${await count('products')} sản phẩm · ${await count('inventory')} dòng tồn kho · ` +
     `${await count('orders')} đơn hàng · ${await count('stock_transfers')} phiếu kho · ` +
   `${await count('staff')} nhân viên · ${await count('accounts')} tài khoản · ` +
-    `${await count('notifications')} thông báo`
+    `${await count('notifications')} thông báo · ` +
+    `${await count('cleanup_requests')} phiếu dọn dẹp`
 );
 console.log(reset || !hasSchema ? '  Đã tạo lại từ seed gốc.' : '  Sẵn sàng dùng.');
 console.log('');

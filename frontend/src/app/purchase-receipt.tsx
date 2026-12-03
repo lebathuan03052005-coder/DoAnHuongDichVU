@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -18,6 +19,7 @@ import { InventoryItem } from '../types';
 import { formatCurrency, formatDate } from '../utils/format';
 import { getLastImportPrice, ItemPickerModal } from '../components/purchase/ItemPickerModal';
 import { NewProductDraft, NewProductModal } from '../components/purchase/NewProductModal';
+import { purchaseDraftService } from '../services/api/purchaseDraftService';
 import {
   PurchaseSuccessView,
   ReceiptSummary,
@@ -27,6 +29,15 @@ const onlyDigits = (value: string): string => value.replace(/[^0-9]/g, '').slice
 
 const displayDigits = (digits: string): string =>
   digits ? Number(digits).toLocaleString('vi-VN') : '';
+
+const validExpiryDate = (value?: string): boolean => {
+  if (!value?.trim()) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value && value >= today;
+};
 
 /** Mốc thời gian để ngoài phạm vi render (rules of hooks: không gọi Date trong lúc render) */
 const RECEIPT_DATE = formatDate(new Date());
@@ -57,12 +68,15 @@ const nextLineKey = (): string => `pl-${++lineSequence}`;
 
 interface PurchaseLine {
   key: string;
+  /** Id dòng tồn kho — chỉ có khi mở phiếu đã lưu để sửa */
+  itemId?: string;
   sku: string;
   name: string;
   unit: string;
   stock: number;
   quantity: number;
   priceDigits: string;
+  expiryDate?: string;
   supplier: string;
   isNew?: boolean;
   sellingPrice?: number;
@@ -70,14 +84,18 @@ interface PurchaseLine {
   barcode?: string;
 }
 
-const lineFromItem = (item: InventoryItem, quantity = DEFAULT_QUANTITY): PurchaseLine => ({
+const lineFromItem = (
+  item: InventoryItem,
+  quantity = DEFAULT_QUANTITY,
+  canViewPrices = false
+): PurchaseLine => ({
   key: nextLineKey(),
   sku: item.sku,
   name: item.name,
   unit: item.unit,
   stock: item.currentStock,
   quantity,
-  priceDigits: String(getLastImportPrice(item) ?? ''),
+  priceDigits: canViewPrices ? String(getLastImportPrice(item) ?? '') : '',
   supplier: SUPPLIER_BY_CATEGORY[item.category] ?? SUPPLIERS[0],
   category: item.category,
 });
@@ -88,46 +106,145 @@ export default function PurchaseScreen() {
     allBranches,
     currentBranch,
     inventory,
+    transfers,
     submitPurchase,
+    updatePurchase,
+    can,
   } = useApp();
+  const canViewPrices = can('pricing');
 
   /* Tham số do màn chọn mặt hàng truyền sang: mã sản phẩm vừa bấm, hoặc tên cần tạo mới */
-  const params = useLocalSearchParams<{ sku?: string; newName?: string }>();
+  const params = useLocalSearchParams<{
+    sku?: string;
+    newName?: string;
+    draftId?: string;
+    editId?: string;
+  }>();
   const initialSku = typeof params.sku === 'string' ? params.sku : undefined;
   const initialNewName = typeof params.newName === 'string' ? params.newName : '';
+  /** Nháp đang mở lại từ danh sách nháp đã lưu */
+  const draftParam = typeof params.draftId === 'string' ? params.draftId : undefined;
+  /** Phiếu nhập đã lưu đang sửa (nhập sai số lượng/giá) */
+  const editNoteId = typeof params.editId === 'string' ? params.editId : undefined;
+  const editNote = editNoteId
+    ? transfers.find((entry) => entry.id === editNoteId)
+    : undefined;
 
-  const [code, setCode] = useState<string>(() => nextReceiptCode());
-  const [branchId, setBranchId] = useState(currentBranch.id);
+  const [code, setCode] = useState<string>(() => editNote?.code ?? nextReceiptCode());
+  const [branchId, setBranchId] = useState(editNote?.toBranchId ?? currentBranch.id);
   const [branchOpen, setBranchOpen] = useState(false);
   const [receiver, setReceiver] = useState(
-    `${currentUser.name} · ${
-      currentUser.staffRole ||
-      (currentUser.role === 'ADMIN'
-        ? 'Quản trị viên'
-        : currentUser.role === 'MANAGER'
-          ? 'Quản lý chi nhánh'
-          : 'Nhân viên')
-    }`
+    editNote?.receiverName ??
+      `${currentUser.name} · ${
+        currentUser.staffRole ||
+        (currentUser.role === 'ADMIN'
+          ? 'Quản trị viên'
+          : currentUser.role === 'MANAGER'
+            ? 'Quản lý chi nhánh'
+            : 'Nhân viên')
+      }`
   );
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(editNote?.note ?? '');
   const [lines, setLines] = useState<PurchaseLine[]>(() => {
+    // Sửa phiếu đã lưu: điền lại đúng các dòng hàng và số lượng đã nhập.
+    if (editNote) {
+      return editNote.items.map((item) => {
+        const row = inventory.find(
+          (entry) => entry.id === item.itemId && entry.branchId === editNote.toBranchId
+        );
+        return {
+          key: nextLineKey(),
+          itemId: item.itemId,
+          sku: row?.sku ?? item.itemId,
+          name: item.itemName,
+          unit: item.unit,
+          // Tồn hiện tại đã gồm lần nhập này → lùi lại để hiện đúng "trước → sau".
+          stock: Math.max(0, (row?.currentStock ?? item.quantity) - item.quantity),
+          quantity: item.quantity,
+          priceDigits: canViewPrices ? String(item.importPrice ?? '') : '',
+          expiryDate: item.expiryDate,
+          supplier: SUPPLIER_BY_CATEGORY[row?.category ?? ''] ?? SUPPLIERS[0],
+          category: row?.category,
+        };
+      });
+    }
     const picked = initialSku
       ? inventory.find(
           (item) => item.sku === initialSku && item.branchId === currentBranch.id
         )
       : undefined;
-    if (picked) return [lineFromItem(picked, 1)];
+    if (picked) return [lineFromItem(picked, 1, canViewPrices)];
     /* Phiếu mới hoàn toàn: không tự điền sẵn mặt hàng nào */
     return [];
   });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [formOpen, setFormOpen] = useState(!!initialNewName);
+  const [formOpen, setFormOpen] = useState(!!initialNewName && canViewPrices);
   const [pendingName, setPendingName] = useState(initialNewName);
   const [supplierPickerKey, setSupplierPickerKey] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** Id nháp đã lưu trên server (null = chưa lưu lần nào) */
+  const draftIdRef = useRef<string | null>(draftParam ?? null);
+  /** Đã hủy hoặc đã lưu xong → không tự lưu nháp nữa */
+  const finishedRef = useRef(false);
+  const [draftState, setDraftState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [draftLoading, setDraftLoading] = useState(!!draftParam);
 
   const selectedBranch = allBranches.find((branch) => branch.id === branchId) ?? currentBranch;
+
+  // Mở lại nháp: điền lại mã phiếu, chi nhánh, người nhận, ghi chú và dòng hàng.
+  useEffect(() => {
+    if (!draftParam) return;
+    let cancelled = false;
+    purchaseDraftService
+      .list()
+      .then((drafts) => {
+        if (cancelled) return;
+        const draft = drafts.find((entry) => entry.id === draftParam);
+        if (!draft) return;
+        draftIdRef.current = draft.id;
+        setCode(draft.code);
+        setBranchId(draft.branchId);
+        setReceiver(draft.receiverName);
+        setNote(draft.note ?? '');
+        setLines(draft.lines.map((line, index) => ({ ...line, key: `draft-${index}` })));
+        setDraftState('saved');
+      })
+      .catch(() => {
+        if (!cancelled) setDraftState('error');
+      })
+      .finally(() => {
+        if (!cancelled) setDraftLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftParam]);
+
+  // Tự lưu nháp sau khi ngừng nhập 800ms; nháp chỉ mất khi bấm Hủy hoặc lưu phiếu xong.
+  useEffect(() => {
+    if (
+      editNote ||
+      draftLoading ||
+      finishedRef.current ||
+      receipt ||
+      submitting ||
+      lines.length === 0
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      const id =
+        draftIdRef.current ?? `pd-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      draftIdRef.current = id;
+      setDraftState('saving');
+      purchaseDraftService
+        .save(id, { code, branchId, receiverName: receiver, note, lines })
+        .then(() => setDraftState('saved'))
+        .catch(() => setDraftState('error'));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [branchId, code, draftLoading, editNote, lines, note, receipt, receiver, submitting]);
 
   const nextSku = useMemo(() => {
     const max = inventory.reduce((acc, item) => {
@@ -145,7 +262,13 @@ export default function PurchaseScreen() {
   const canSave =
     !submitting &&
     lines.length > 0 &&
-    lines.every((line) => line.quantity > 0 && Number(line.priceDigits) > 0);
+    lines.every(
+      (line) =>
+        line.quantity > 0 &&
+        // Tài khoản không có quyền giá: giữ nguyên giá nhập đã lưu, chỉ sửa số lượng.
+        (editNote && !canViewPrices ? true : Number(line.priceDigits) > 0) &&
+        validExpiryDate(line.expiryDate)
+    );
 
   const selectBranch = (id: string) => {
     setBranchId(id);
@@ -176,7 +299,7 @@ export default function PurchaseScreen() {
     if (existing) {
       updateLine(existing.key, { quantity: Math.min(MAX_QUANTITY, existing.quantity + 1) });
     } else {
-      setLines((prev) => [...prev, lineFromItem(item, 1)]);
+      setLines((prev) => [...prev, lineFromItem(item, 1, canViewPrices)]);
     }
     setPickerOpen(false);
   };
@@ -224,6 +347,31 @@ export default function PurchaseScreen() {
     if (!canSave) return;
     setSubmitting(true);
 
+    // Sửa phiếu đã lưu: gửi đúng các dòng đã có; backend điều chỉnh tồn kho
+    // theo chênh lệch so với lần lưu trước (lần cập nhật cuối là đúng).
+    if (editNote) {
+      try {
+        await updatePurchase(editNote.id, {
+          receiverName: receiver,
+          note: note.trim() || undefined,
+          lines: lines.map((line) => ({
+            itemId: line.itemId ?? '',
+            quantity: line.quantity,
+            ...(canViewPrices
+              ? { importPrice: Number(line.priceDigits) || undefined }
+              : {}),
+          })),
+        });
+        if (router.canGoBack()) router.back();
+        else router.replace('/');
+      } catch {
+        // Lỗi đã được ToastContext hiển thị
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const newLines = lines.filter((line) => line.isNew);
     try {
       await submitPurchase({
@@ -244,9 +392,22 @@ export default function PurchaseScreen() {
           branchId,
           quantity: line.quantity,
           importPrice: Number(line.priceDigits) || 0,
+          expiryDate: line.expiryDate?.trim() || undefined,
           supplier: line.supplier,
         })),
       });
+
+      // Lưu phiếu xong (hoàn tất) → bỏ nháp đã lưu của phiếu này.
+      finishedRef.current = true;
+      const savedDraftId = draftIdRef.current;
+      draftIdRef.current = null;
+      if (savedDraftId) {
+        try {
+          await purchaseDraftService.remove(savedDraftId);
+        } catch {
+          // Backend cũng xoá nháp theo mã phiếu khi lưu xong.
+        }
+      }
 
       setReceipt({
         code,
@@ -286,6 +447,34 @@ export default function PurchaseScreen() {
     router.replace('/');
   };
 
+  /** Hủy phiếu: xoá luôn nháp đã lưu rồi rời khỏi màn nhập hàng */
+  const cancelDraft = () => {
+    Alert.alert('Huỷ phiếu nhập?', 'Nháp phiếu nhập sẽ bị xoá khỏi danh sách đã lưu.', [
+      { text: 'Giữ lại', style: 'cancel' },
+      {
+        text: 'Huỷ phiếu',
+        style: 'destructive',
+        onPress: () => {
+          void discardDraftAndLeave();
+        },
+      },
+    ]);
+  };
+
+  const discardDraftAndLeave = async () => {
+    finishedRef.current = true;
+    const savedDraftId = draftIdRef.current;
+    draftIdRef.current = null;
+    if (savedDraftId) {
+      try {
+        await purchaseDraftService.remove(savedDraftId);
+      } catch {
+        // Nháp có thể đã bị xoá ở nơi khác; vẫn rời khỏi phiếu.
+      }
+    }
+    leavePurchase();
+  };
+
   /** Quay lại màn chọn mặt hàng nếu có, không thì rời khỏi luồng nhập hàng */
   const goBack = () => {
     if (router.canGoBack()) {
@@ -321,8 +510,12 @@ export default function PurchaseScreen() {
           <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View style={styles.headerText}>
-          <Text style={styles.headerTitle}>Nhập hàng</Text>
-          <Text style={styles.headerSubtitle}>Ghi nhận hàng đã nhận vào kho</Text>
+          <Text style={styles.headerTitle}>{editNote ? 'Sửa phiếu nhập' : 'Nhập hàng'}</Text>
+          <Text style={styles.headerSubtitle}>
+            {editNote
+              ? 'Điều chỉnh số lượng/giá — tồn kho theo chênh lệch'
+              : 'Ghi nhận hàng đã nhận vào kho'}
+          </Text>
         </View>
         <View style={styles.codePill}>
           <Text style={styles.codeText}>{code}</Text>
@@ -349,20 +542,29 @@ export default function PurchaseScreen() {
 
             <View style={styles.fieldCol}>
               <Text style={styles.label}>Chi nhánh nhận *</Text>
-              <TouchableOpacity
-                style={styles.staticField}
-                activeOpacity={0.75}
-                onPress={() => setBranchOpen((open) => !open)}
-              >
-                <Text style={styles.fieldValue} numberOfLines={1}>
-                  {selectedBranch.name}
-                </Text>
-                <Ionicons
-                  name={branchOpen ? 'chevron-up' : 'chevron-down'}
-                  size={16}
-                  color={Colors.textSecondary}
-                />
-              </TouchableOpacity>
+              {editNote ? (
+                <View style={styles.staticField}>
+                  <Text style={styles.fieldValue} numberOfLines={1}>
+                    {selectedBranch.name}
+                  </Text>
+                  <Ionicons name="lock-closed-outline" size={16} color={Colors.textMuted} />
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.staticField}
+                  activeOpacity={0.75}
+                  onPress={() => setBranchOpen((open) => !open)}
+                >
+                  <Text style={styles.fieldValue} numberOfLines={1}>
+                    {selectedBranch.name}
+                  </Text>
+                  <Ionicons
+                    name={branchOpen ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={Colors.textSecondary}
+                  />
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
@@ -407,23 +609,26 @@ export default function PurchaseScreen() {
           <Text style={styles.sectionMeta}>{lines.length} mặt hàng</Text>
         </View>
 
-        <View style={styles.searchRow}>
-          <TouchableOpacity
-            style={styles.searchBox}
-            activeOpacity={0.8}
-            onPress={() => setPickerOpen(true)}
-          >
-            <Ionicons name="search-outline" size={18} color={Colors.textMuted} />
-            <Text style={styles.searchPlaceholder}>Tìm hoặc chọn mặt hàng đã nhận</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.scanBtn}
-            activeOpacity={0.85}
-            onPress={() => setPickerOpen(true)}
-          >
-            <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
+        {/* Sửa phiếu đã lưu: không thêm/bớt mặt hàng, chỉ sửa dòng đã có */}
+        {!editNote && (
+          <View style={styles.searchRow}>
+            <TouchableOpacity
+              style={styles.searchBox}
+              activeOpacity={0.8}
+              onPress={() => setPickerOpen(true)}
+            >
+              <Ionicons name="search-outline" size={18} color={Colors.textMuted} />
+              <Text style={styles.searchPlaceholder}>Tìm hoặc chọn mặt hàng đã nhận</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.scanBtn}
+              activeOpacity={0.85}
+              onPress={() => setPickerOpen(true)}
+            >
+              <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {lines.length === 0 && (
           <View style={styles.emptyCard}>
@@ -431,8 +636,10 @@ export default function PurchaseScreen() {
               <Ionicons name="cube-outline" size={26} color={Colors.primary} />
             </View>
             <Text style={styles.emptyTitle}>Phiếu nhập đang trống</Text>
-            <Text style={styles.emptyDesc}>
-              Chọn mặt hàng đã có trong kho hoặc tạo sản phẩm mới để bắt đầu nhập hàng.
+                    <Text style={styles.emptyDesc}>
+                      {canViewPrices
+                        ? 'Chọn mặt hàng đã có trong kho hoặc tạo sản phẩm mới để bắt đầu nhập hàng.'
+                        : 'Chọn mặt hàng đã có trong danh mục để bắt đầu nhập hàng.'}
             </Text>
             <TouchableOpacity
               style={styles.emptyBtn}
@@ -471,63 +678,69 @@ export default function PurchaseScreen() {
                     </Text>
                   </View>
                 </View>
-                <TouchableOpacity
-                  style={styles.trashBtn}
-                  activeOpacity={0.75}
-                  onPress={() => removeLine(line.key)}
-                >
-                  <Ionicons name="trash-outline" size={16} color="#DC2626" />
-                </TouchableOpacity>
+                {!editNote && (
+                  <TouchableOpacity
+                    style={styles.trashBtn}
+                    activeOpacity={0.75}
+                    onPress={() => removeLine(line.key)}
+                  >
+                    <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                  </TouchableOpacity>
+                )}
               </View>
 
               <View style={styles.divider} />
 
-              <Text style={styles.label}>Nhà cung cấp *</Text>
-              <TouchableOpacity
-                style={styles.supplierField}
-                activeOpacity={0.75}
-                onPress={() =>
-                  setSupplierPickerKey((current) => (current === line.key ? null : line.key))
-                }
-              >
-                <Ionicons name="storefront-outline" size={16} color={Colors.primary} />
-                <Text style={styles.supplierText} numberOfLines={1}>
-                  {line.supplier}
-                </Text>
-                <Ionicons
-                  name={supplierPickerKey === line.key ? 'chevron-up' : 'chevron-down'}
-                  size={16}
-                  color={Colors.textSecondary}
-                />
-              </TouchableOpacity>
+              {!editNote && (
+                <>
+                  <Text style={styles.label}>Nhà cung cấp *</Text>
+                  <TouchableOpacity
+                    style={styles.supplierField}
+                    activeOpacity={0.75}
+                    onPress={() =>
+                      setSupplierPickerKey((current) => (current === line.key ? null : line.key))
+                    }
+                  >
+                    <Ionicons name="storefront-outline" size={16} color={Colors.primary} />
+                    <Text style={styles.supplierText} numberOfLines={1}>
+                      {line.supplier}
+                    </Text>
+                    <Ionicons
+                      name={supplierPickerKey === line.key ? 'chevron-up' : 'chevron-down'}
+                      size={16}
+                      color={Colors.textSecondary}
+                    />
+                  </TouchableOpacity>
 
-              {supplierPickerKey === line.key && (
-                <View style={styles.optionList}>
-                  {SUPPLIERS.map((supplier) => (
-                    <TouchableOpacity
-                      key={supplier}
-                      style={styles.optionRow}
-                      activeOpacity={0.75}
-                      onPress={() => {
-                        updateLine(line.key, { supplier });
-                        setSupplierPickerKey(null);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.optionText,
-                          line.supplier === supplier && styles.optionTextActive,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {supplier}
-                      </Text>
-                      {line.supplier === supplier && (
-                        <Ionicons name="checkmark" size={16} color={Colors.primary} />
-                      )}
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                  {supplierPickerKey === line.key && (
+                    <View style={styles.optionList}>
+                      {SUPPLIERS.map((supplier) => (
+                        <TouchableOpacity
+                          key={supplier}
+                          style={styles.optionRow}
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            updateLine(line.key, { supplier });
+                            setSupplierPickerKey(null);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.optionText,
+                              line.supplier === supplier && styles.optionTextActive,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {supplier}
+                          </Text>
+                          {line.supplier === supplier && (
+                            <Ionicons name="checkmark" size={16} color={Colors.primary} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </>
               )}
 
               <View style={[styles.fieldRow, styles.lineFieldsRow]}>
@@ -561,6 +774,7 @@ export default function PurchaseScreen() {
                       onChangeText={(text) =>
                         updateLine(line.key, { priceDigits: onlyDigits(text) })
                       }
+                      editable={!editNote || canViewPrices}
                       keyboardType="number-pad"
                       placeholder="0"
                       placeholderTextColor={Colors.textMuted}
@@ -568,6 +782,27 @@ export default function PurchaseScreen() {
                     <Text style={styles.priceSuffix}>đ / {line.unit}</Text>
                   </View>
                 </View>
+              </View>
+
+              <View style={[styles.fieldCol, styles.expiryField]}>
+                <Text style={styles.label}>Hạn sử dụng (YYYY-MM-DD)</Text>
+                <View style={styles.staticField}>
+                  <Ionicons name="calendar-outline" size={16} color={Colors.primary} />
+                  <TextInput
+                    style={[styles.textInput, styles.expiryInput]}
+                    value={line.expiryDate ?? ''}
+                    onChangeText={(value) =>
+                      updateLine(line.key, { expiryDate: value.replace(/[^0-9-]/g, '').slice(0, 10) })
+                    }
+                    keyboardType="numbers-and-punctuation"
+                    placeholder="2027-12-31 (không bắt buộc)"
+                    placeholderTextColor={Colors.textMuted}
+                    maxLength={10}
+                  />
+                </View>
+                {!!line.expiryDate && !validExpiryDate(line.expiryDate) && (
+                  <Text style={styles.expiryError}>Nhập ngày hợp lệ từ hôm nay theo định dạng YYYY-MM-DD.</Text>
+                )}
               </View>
 
               <View style={styles.lineTotalRow}>
@@ -614,26 +849,49 @@ export default function PurchaseScreen() {
         <View style={styles.infoBox}>
           <Ionicons name="information-circle-outline" size={20} color={Colors.primary} />
           <View style={styles.infoTextCol}>
-            <Text style={styles.infoTitle}>Tồn kho được cập nhật ngay</Text>
+            <Text style={styles.infoTitle}>
+              {editNote ? 'Tồn kho điều chỉnh theo chênh lệch' : 'Tồn kho được cập nhật ngay'}
+            </Text>
             <Text style={styles.infoDesc}>
-              Số lượng nhập sẽ được cộng vào kho của chi nhánh sau khi bạn lưu phiếu.
+              {editNote
+                ? 'Chỉ phần chênh lệch so với lần lưu trước được cộng/trừ vào kho của chi nhánh.'
+                : 'Số lượng nhập sẽ được cộng vào kho của chi nhánh sau khi bạn lưu phiếu.'}
             </Text>
           </View>
         </View>
       </ScrollView>
 
       <View style={styles.footer}>
-        <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.7} onPress={leavePurchase}>
-          <Text style={styles.cancelText}>Hủy</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
-          activeOpacity={0.85}
-          disabled={!canSave}
-          onPress={handleSave}
-        >
-          <Text style={styles.saveText}>Lưu phiếu nhập kho</Text>
-        </TouchableOpacity>
+        <Text style={styles.draftHint} numberOfLines={1}>
+          {editNote
+            ? 'Sửa phiếu đã lưu · tồn kho điều chỉnh theo chênh lệch'
+            : draftState === 'saving'
+              ? 'Đang lưu nháp…'
+              : draftState === 'saved'
+                ? 'Nháp đã lưu · vẫn còn sau khi đăng xuất'
+                : draftState === 'error'
+                  ? 'Chưa lưu được nháp — kiểm tra kết nối'
+                  : 'Phiếu tự lưu nháp khi bạn nhập'}
+        </Text>
+        <View style={styles.footerRow}>
+          <TouchableOpacity
+            style={styles.cancelBtn}
+            activeOpacity={0.7}
+            onPress={editNote ? leavePurchase : cancelDraft}
+          >
+            <Text style={styles.cancelText}>{editNote ? 'Đóng' : 'Hủy'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            activeOpacity={0.85}
+            disabled={!canSave}
+            onPress={handleSave}
+          >
+            <Text style={styles.saveText}>
+              {editNote ? 'Cập nhật phiếu nhập' : 'Lưu phiếu nhập kho'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {pickerOpen && (
@@ -765,6 +1023,17 @@ const styles = StyleSheet.create({
   },
   fieldCol: {
     flex: 1,
+  },
+  expiryField: {
+    marginTop: 10,
+  },
+  expiryInput: {
+    flex: 1,
+  },
+  expiryError: {
+    marginTop: 4,
+    fontSize: 11,
+    color: '#B91C1C',
   },
   label: {
     fontSize: 11,
@@ -1106,15 +1375,23 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 8,
     paddingBottom: 12,
     backgroundColor: Colors.surface,
     borderTopWidth: 1,
     borderTopColor: Colors.borderLight,
+  },
+  draftHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   cancelBtn: {
     minWidth: 64,

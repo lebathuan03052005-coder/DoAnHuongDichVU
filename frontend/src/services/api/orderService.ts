@@ -1,4 +1,5 @@
 import { Order, OrderStatus } from '../../types';
+import { isInCurrentMonth, isInCurrentYear, isToday, isWithinLastDays } from '../../utils/format';
 import { MOCK_ORDERS } from '../mockData';
 import { requestJson } from './apiClient';
 import { SERVICE_URLS, USE_MOCK } from './config';
@@ -15,7 +16,15 @@ export interface GetOrdersParams {
 export const orderService = {
   async getOrders(params: GetOrdersParams = {}): Promise<Order[]> {
     if (USE_MOCK) {
-      return MOCK_ORDERS.filter((order) => {
+      const matchesPeriod = (createdAt: string): boolean => {
+        if (!params.period) return true;
+        if (params.period === 'TODAY') return isToday(createdAt);
+        if (params.period === 'THIS_WEEK') return isWithinLastDays(createdAt, 7);
+        if (params.period === 'THIS_MONTH') return isInCurrentMonth(createdAt);
+        return isInCurrentYear(createdAt);
+      };
+
+      const filtered = MOCK_ORDERS.filter((order) => {
         if (params.branchId && params.branchId !== 'ALL' && order.branchId !== params.branchId) {
           return false;
         }
@@ -25,8 +34,15 @@ export const orderService = {
         if (params.cashierId && order.cashierId !== params.cashierId) {
           return false;
         }
-        return true;
-      });
+        return matchesPeriod(order.createdAt);
+      }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      // Mock phân trang giống server để nút "Tải thêm" hoạt động đúng.
+      if (params.limit && params.limit > 0) {
+        const start = ((params.page ?? 1) - 1) * params.limit;
+        return filtered.slice(start, start + params.limit);
+      }
+      return filtered;
     }
 
     const { data } = await requestJson<Order[]>(SERVICE_URLS.ORDERS, '/api/orders', {

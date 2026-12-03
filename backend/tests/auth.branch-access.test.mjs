@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertCanWrite,
+  assertRequestPermission,
+  canAccessBranch,
   effectiveBranchId,
   effectiveRevenueBranchId,
 } from '../src/middleware/auth.mjs';
@@ -15,6 +17,8 @@ const multiBranchUser = {
 };
 
 test('multi-branch staff can read only an assigned branch', () => {
+  assert.equal(canAccessBranch(multiBranchUser, 'branch-2'), true);
+  assert.equal(canAccessBranch(multiBranchUser, 'branch-3'), false);
   assert.equal(effectiveBranchId(multiBranchUser), 'branch-1');
   assert.equal(effectiveBranchId(multiBranchUser, 'branch-2'), 'branch-2');
   assert.throws(() => effectiveBranchId(multiBranchUser, 'branch-3'), {
@@ -23,6 +27,42 @@ test('multi-branch staff can read only an assigned branch', () => {
   assert.throws(() => effectiveBranchId(multiBranchUser, 'ALL'), {
     code: 'FORBIDDEN',
   });
+});
+
+test('employee accounts pass the route guard only when the permission is granted', async () => {
+  const granted = {
+    async get() {
+      return { enabled: 1 };
+    },
+  };
+  await assert.doesNotReject(
+    assertRequestPermission(granted, multiBranchUser, { permission: 'orders' })
+  );
+
+  const denied = {
+    async get() {
+      return null;
+    },
+  };
+  await assert.rejects(assertRequestPermission(denied, multiBranchUser, { permission: 'orders' }), {
+    code: 'FORBIDDEN',
+  });
+});
+
+test('Staff cannot access the staff directory even with a stale permission row', async () => {
+  const granted = {
+    async get() {
+      return { enabled: 1 };
+    },
+  };
+  await assert.rejects(
+    assertRequestPermission(
+      granted,
+      { ...multiBranchUser, role: 'STAFF', staffRole: 'Nhân viên' },
+      { permission: 'staff' }
+    ),
+    { code: 'FORBIDDEN' }
+  );
 });
 
 test('multi-branch staff can write and view revenue only in assigned branches', async () => {

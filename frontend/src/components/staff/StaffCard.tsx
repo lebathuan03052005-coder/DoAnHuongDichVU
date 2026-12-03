@@ -2,6 +2,7 @@ import React from 'react';
 import { Alert, Linking, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
+import { staffRoleDisplayLabel } from '../../constants/staffPermissions';
 import { Staff } from '../../types';
 
 interface StaffCardProps {
@@ -36,7 +37,7 @@ export const StaffCard: React.FC<StaffCardProps> = ({ staff, isCurrentUser = fal
         </View>
 
         <Text style={styles.role} numberOfLines={1}>
-          {staff.code} · {staff.role}
+          {staff.code} · {staffRoleDisplayLabel(staff.role)}
         </Text>
         {!!staff.phone && (
           <TouchableOpacity
@@ -50,7 +51,9 @@ export const StaffCard: React.FC<StaffCardProps> = ({ staff, isCurrentUser = fal
             accessibilityLabel={`Gọi ${staff.phone}`}
           >
             <Ionicons name="call-outline" size={14} color={Colors.primary} />
-            <Text style={styles.contact}>{staff.phone}</Text>
+            <Text style={styles.contact} numberOfLines={1}>
+              {staff.phone}
+            </Text>
           </TouchableOpacity>
         )}
         {staff.isCashier && (
@@ -104,6 +107,7 @@ const styles = StyleSheet.create({
   },
   infoCol: {
     flex: 1,
+    minWidth: 0,
     paddingRight: 8,
   },
   nameRow: {
@@ -145,6 +149,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   contact: {
+    flexShrink: 1,
     fontSize: 12,
     color: Colors.textPrimary,
     marginTop: 4,
@@ -153,6 +158,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     gap: 6,
     minHeight: 28,
     paddingRight: 8,

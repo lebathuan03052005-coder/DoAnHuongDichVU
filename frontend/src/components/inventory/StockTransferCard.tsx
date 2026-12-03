@@ -19,6 +19,8 @@ interface StockTransferCardProps {
   onReceive?: () => void;
   onReportShortage?: () => void;
   onCancel?: () => void;
+  /** Sửa phiếu nhập đã lưu (chỉ truyền khi được phép sửa) */
+  onEdit?: () => void;
 }
 
 export const StockTransferCard: React.FC<StockTransferCardProps> = ({
@@ -27,11 +29,14 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
   onReceive,
   onReportShortage,
   onCancel,
+  onEdit,
 }) => {
   const status = STATUS_CONFIG[note.status];
   const isImport = note.type === 'IMPORT';
   const isPending = note.status === 'PENDING';
   const canRespond = isPending && !!onReceive;
+  const fromBranchName = note.fromBranchName ?? branchName(note.fromBranchId);
+  const toBranchName = note.toBranchName ?? branchName(note.toBranchId);
 
   const shortageLines = (note.shortageItems ?? []).filter((line) => line.missingQuantity > 0);
   const totalMissing = shortageLines.reduce((sum, line) => sum + line.missingQuantity, 0);
@@ -65,12 +70,14 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
       <View style={styles.metaBlock}>
         <Text style={styles.metaLine}>
           {isImport
-            ? `Nhập về ${branchName(note.toBranchId)}`
-            : `${branchName(note.fromBranchId)} → ${branchName(note.toBranchId)}`}
+            ? `Nhập về ${toBranchName}`
+            : `${fromBranchName} → ${toBranchName}`}
         </Text>
-        <Text style={styles.metaMuted}>
-          {note.createdByName} · {formatDateTime(note.createdAt)}
-        </Text>
+        <View style={styles.timeRow}>
+          <Ionicons name="time-outline" size={13} color={Colors.primary} />
+          <Text style={styles.timeText}>{formatDateTime(note.createdAt)}</Text>
+        </View>
+        <Text style={styles.metaMuted}>Tạo bởi {note.createdByName}</Text>
         {!!note.handlerName && (
           <Text style={styles.metaMuted}>
             Người chuyển: {note.handlerName}
@@ -82,9 +89,14 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
       <View style={styles.itemsBlock}>
         {note.items.map((item) => (
           <View key={item.itemId} style={styles.itemRow}>
-            <Text style={styles.itemName} numberOfLines={1}>
-              {item.itemName}
-            </Text>
+            <View style={styles.itemDescription}>
+              <Text style={styles.itemName} numberOfLines={1}>{item.itemName}</Text>
+              {!!item.expiryDate && (
+                <Text style={styles.expiryText}>
+                  HSD: {item.expiryDate.split('-').reverse().join('/')}
+                </Text>
+              )}
+            </View>
             <Text style={styles.itemQty}>
               ×{item.quantity} {item.unit}
             </Text>
@@ -93,6 +105,13 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
       </View>
 
       {!!note.note && <Text style={styles.note}>{note.note}</Text>}
+
+      {!!onEdit && (
+        <TouchableOpacity style={styles.editBtn} activeOpacity={0.8} onPress={onEdit}>
+          <Ionicons name="create-outline" size={16} color={Colors.primary} />
+          <Text style={styles.editText}>Sửa phiếu nhập</Text>
+        </TouchableOpacity>
+      )}
 
       {shortageLines.length > 0 && (
         <View style={styles.shortageBlock}>
@@ -147,7 +166,7 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
 
       {isPending && !canRespond && (
         <Text style={styles.waitingText}>
-          Đang chờ {branchName(note.toBranchId)} xác nhận nhận hàng
+          Đang chờ {toBranchName} xác nhận nhận hàng
         </Text>
       )}
 
@@ -230,6 +249,17 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 2,
   },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 5,
+  },
+  timeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
   itemsBlock: {
     marginTop: 10,
     paddingTop: 10,
@@ -248,6 +278,16 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 10,
   },
+  itemDescription: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  expiryText: {
+    marginTop: 2,
+    fontSize: 10,
+    fontWeight: '600',
+    color: Colors.warningOrange,
+  },
   itemQty: {
     fontSize: 12,
     fontWeight: '700',
@@ -258,6 +298,23 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontStyle: 'italic',
     marginTop: 8,
+  },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 42,
+    marginTop: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    backgroundColor: '#F4FAF6',
+  },
+  editText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   actionsRow: {
     flexDirection: 'row',

@@ -66,7 +66,9 @@ export const InlineBranchPicker: React.FC<InlineBranchPickerProps> = ({
         activeOpacity={canSelect ? 0.7 : 1}
         onPress={open}
       >
-        <Text style={styles.triggerText}>{currentLabel}</Text>
+        <Text style={styles.triggerText} numberOfLines={1}>
+          {currentLabel}
+        </Text>
         {canSelect && <Ionicons name="chevron-down" size={16} color={Colors.textSecondary} />}
       </TouchableOpacity>
 
@@ -138,10 +140,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     marginTop: 4,
     paddingVertical: 2,
   },
   triggerText: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: '500',
     color: Colors.textSecondary,
