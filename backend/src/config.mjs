@@ -1,0 +1,70 @@
+/**
+ * Cấu hình backend — đọc `backend/.env` (nếu có) rồi tới biến môi trường.
+ * CSDL: SQL Server, database `StoreApp`.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** Thư mục gốc backend (chứa package.json, sqlserver/, src/) */
+export const ROOT_DIR = path.resolve(SRC_DIR, '..');
+
+const ENV_FILE = path.join(ROOT_DIR, '.env');
+if (fs.existsSync(ENV_FILE)) {
+  process.loadEnvFile(ENV_FILE);
+}
+
+const env = (key, fallback = '') => {
+  const value = process.env[key];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+};
+
+/**
+ * Một số runner export sẵn `PORT=0` — chỉ nhận cổng nguyên dương, còn lại
+ * dùng 4000 để không bind nhầm cổng ngẫu nhiên.
+ */
+const rawPort = Number(process.env.PORT);
+const PORT = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 4000;
+
+const rawTtlHours = Number(env('TOKEN_TTL_HOURS', '12'));
+const rawSqlPort = Number(env('SQL_PORT', '1433'));
+
+export const config = {
+  env: env('NODE_ENV', 'development'),
+  host: env('HOST', '127.0.0.1'),
+  port: PORT,
+  corsOrigin: env('CORS_ORIGIN', ''),
+  sql: {
+    server: env('SQL_SERVER', '127.0.0.1'),
+    port: Number.isInteger(rawSqlPort) && rawSqlPort > 0 ? rawSqlPort : 1433,
+    database: env('SQL_DATABASE', 'StoreApp'),
+    user: env('SQL_USER', ''),
+    password: env('SQL_PASSWORD', ''),
+    /** Mặc định tắt mã hoá vì SQL Server local dùng chứng chỉ tự ký. */
+    encrypt: env('SQL_ENCRYPT', 'false').toLowerCase() === 'true',
+    trustServerCertificate: env('SQL_TRUST_CERT', 'true').toLowerCase() !== 'false',
+  },
+  schemaFile: path.join(ROOT_DIR, 'sqlserver', 'schema.sql'),
+  seedFile: path.join(ROOT_DIR, 'sqlserver', 'seed.sql'),
+  tokenSecret: env('TOKEN_SECRET', 'backend-dev-secret-doi-khi-chay-that'),
+  tokenTtlMs:
+    (Number.isFinite(rawTtlHours) && rawTtlHours > 0 ? rawTtlHours : 12) * 60 * 60 * 1000,
+  /** Giới hạn body JSON: 1 MB */
+  bodyLimitBytes: 1_000_000,
+  /** Nhân viên được coi là "đang trong ca" nếu POS hoạt động trong 30 phút */
+  posActiveWindowMs: 30 * 60 * 1000,
+};
+
+if (config.env === 'production') {
+  if (config.tokenSecret.length < 32 || config.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
+    throw new Error('Production requires a unique TOKEN_SECRET of at least 32 characters.');
+  }
+  if (!config.corsOrigin) throw new Error('Production requires an explicit CORS_ORIGIN.');
+} else if (config.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
+  console.warn('[backend] TOKEN_SECRET đang dùng giá trị phát triển; hãy thay khi triển khai.');
+}
+
+/** Nhãn hiển thị của CSDL (dùng cho log và GET /api). */
+config.databaseLabel = `SQL Server ${config.sql.server}:${config.sql.port}/${config.sql.database}`;

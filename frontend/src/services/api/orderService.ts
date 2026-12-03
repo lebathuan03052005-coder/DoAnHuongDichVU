@@ -1,0 +1,86 @@
+import { Order, OrderStatus } from '../../types';
+import { MOCK_ORDERS } from '../mockData';
+import { requestJson } from './apiClient';
+import { SERVICE_URLS, USE_MOCK } from './config';
+
+export interface GetOrdersParams {
+  branchId?: string;
+  period?: 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'THIS_YEAR';
+  status?: OrderStatus | 'ALL';
+  cashierId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export const orderService = {
+  async getOrders(params: GetOrdersParams = {}): Promise<Order[]> {
+    if (USE_MOCK) {
+      return MOCK_ORDERS.filter((order) => {
+        if (params.branchId && params.branchId !== 'ALL' && order.branchId !== params.branchId) {
+          return false;
+        }
+        if (params.status && params.status !== 'ALL' && order.status !== params.status) {
+          return false;
+        }
+        if (params.cashierId && order.cashierId !== params.cashierId) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    const { data } = await requestJson<Order[]>(SERVICE_URLS.ORDERS, '/api/orders', {
+      params: {
+        branchId: params.branchId,
+        period: params.period,
+        status: params.status === 'ALL' ? undefined : params.status,
+        cashierId: params.cashierId,
+        page: params.page,
+        limit: params.limit,
+      },
+    });
+    return data;
+  },
+
+  async getOrderById(orderId: string): Promise<Order> {
+    if (USE_MOCK) {
+      const found = MOCK_ORDERS.find((order) => order.id === orderId);
+      if (!found) throw new Error('Không tìm thấy đơn hàng');
+      return found;
+    }
+
+    const { data } = await requestJson<Order>(SERVICE_URLS.ORDERS, `/api/orders/${orderId}`);
+    return data;
+  },
+
+  async cancelOrder(orderId: string, cancelReason: string): Promise<{ order: Order; message?: string }> {
+    if (USE_MOCK) {
+      const found = MOCK_ORDERS.find((order) => order.id === orderId);
+      const updated: Order = {
+        ...(found ?? {
+          id: orderId,
+          code: orderId,
+          branchId: 'b1',
+          cashierId: 'st1',
+          cashierName: 'Thu ngân',
+          createdAt: new Date().toISOString(),
+          totalAmount: 0,
+          items: [],
+        }),
+        status: 'CANCELLED',
+        cancelReason,
+      };
+      return { order: updated, message: `Đã huỷ đơn ${updated.code}` };
+    }
+
+    const { data, message } = await requestJson<Order>(
+      SERVICE_URLS.ORDERS,
+      `/api/orders/${orderId}/cancel`,
+      {
+        method: 'PATCH',
+        body: { cancelReason },
+      }
+    );
+    return { order: data, message };
+  },
+};

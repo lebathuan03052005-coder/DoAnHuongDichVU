@@ -1,56 +1,74 @@
-# Welcome to your Expo app 👋
+# Store Manager
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Ứng dụng quản lý cửa hàng tiện lợi, tách thành hai phần độc lập:
 
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+frontend/     App Expo / React Native (Expo Router, TypeScript)
+backend/      API Node.js + SQL Server (database StoreApp)
+mota/         Tài liệu đề bài gốc
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## Chạy dự án
 
-### Other setup steps
+Mở 2 terminal.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+**1. Backend** (cổng 4000, CSDL SQL Server `StoreApp`):
 
-## Learn more
+```bash
+cd backend
+npm install           # cài mssql (chỉ lần đầu)
+npm run db:init       # tạo schema + seed 20 sản phẩm (chỉ lần đầu)
+npm start             # http://127.0.0.1:4000
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+Cần SQL Server đang chạy ở `127.0.0.1:1433`, database **`StoreApp`**, và một
+login SQL trong `backend/.env` (xem `backend/README.md`).
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+**2. Frontend** (Expo):
 
-## Join the community
+```bash
+cd frontend
+npm install          # chỉ lần đầu
+npm start            # mở Expo Dev Tools
+```
 
-Join our community of developers creating universal apps.
+App đọc địa chỉ API từ `frontend/.env.local`:
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```
+EXPO_PUBLIC_API_URL=http://localhost:4000
+```
+
+Nếu chạy trên máy thật, đổi `localhost` thành IP LAN của máy tính và chạy
+backend với `HOST=0.0.0.0` (trong `backend/.env`).
+
+## Tài khoản
+
+Mật khẩu chung: `123456` — mọi nhân viên đều có tài khoản đăng nhập (ADMIN / MANAGER / STAFF)
+
+| Email | Vai trò |
+|---|---|
+| `admin@storeops.vn` | ADMIN — chủ hệ thống, tất cả chi nhánh |
+| `minhanh@cuahang.vn` | MANAGER — Quận 1 |
+| `hoangnam@cuahang.vn` | STAFF — Quận 1 |
+| `ngocmai@cuahang.vn` | STAFF — Quận 1 |
+| `giahan@cuahang.vn` | MANAGER — Quận 3 |
+| `nhatminh@cuahang.vn` | STAFF — Quận 3 |
+| `tuananh@cuahang.vn` | STAFF — tài khoản bị khoá (test lỗi) |
+
+## CSDL
+
+- SQL Server: `127.0.0.1:1433`, database **`StoreApp`**
+- Lược đồ: `backend/sqlserver/schema.sql` (T-SQL)
+- Dữ liệu mẫu: `backend/sqlserver/seed.sql` (171 INSERT)
+- Kết nối: `backend/src/db/connection.mjs` (pool `mssql`)
+- Tạo mới / reset dữ liệu gốc: `cd backend && npm run db:init` / `npm run db:reset`
+
+## Ảnh sản phẩm
+
+Ảnh nằm ở `frontend/assets/images/products/sp-001.jpg … sp-020.jpg` và được map
+theo SKU trong `frontend/src/constants/productImages.ts`. Backend không trả URL
+ảnh. Thêm sản phẩm: thả ảnh `sp-0xx.jpg` vào thư mục trên → thêm dòng `require(...)`
+→ tạo sản phẩm qua app/API → khởi động lại Metro.
+
+Chi tiết API và kiến trúc backend: `backend/README.md`,
+hợp đồng API: `backend/BACKEND_API_SPEC.md`.

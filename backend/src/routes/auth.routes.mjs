@@ -1,0 +1,36 @@
+import { readJsonBody } from '../http/respond.mjs';
+import * as authService from '../services/auth.service.mjs';
+
+export const registerAuthRoutes = (router) => {
+  router.post(
+    '/api/auth/login',
+    async ({ db, req }) => authService.login(db, await readJsonBody(req)),
+    { public: true }
+  );
+
+  router.get('/api/auth/me', ({ db, auth }) => authService.me(db, auth), { permission: null });
+
+  router.get('/api/auth/profile', ({ db, auth }) => authService.profile(db, auth), {
+    permission: null,
+  });
+
+  router.patch(
+    '/api/auth/profile',
+    async ({ db, auth, req }) => authService.updateProfile(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  router.post(
+    '/api/auth/change-password',
+    async ({ db, auth, req }) => authService.changePassword(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  // Danh sách chi nhánh cần cho mọi bộ lọc — chỉ cần đăng nhập, vẫn bị giới hạn
+  // chi nhánh ở tầng service (effectiveBranchId).
+  router.get(
+    '/api/branches',
+    ({ db, auth, query }) => authService.branches(db, auth, query.branchId),
+    { permission: null }
+  );
+};

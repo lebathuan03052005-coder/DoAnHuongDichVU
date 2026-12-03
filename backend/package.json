@@ -1,0 +1,21 @@
+{
+  "name": "store-manager-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend quản lý cửa hàng tiện lợi — Node.js + SQL Server (mssql)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "test": "node --test",
+    "db:init": "node sqlserver/init.mjs",
+    "db:accounts": "node scripts/staff-accounts.mjs",
+    "db:reset": "node sqlserver/init.mjs --reset"
+  },
+  "dependencies": {
+    "mssql": "^12.8.3"
+  }
+}
